@@ -1,9 +1,10 @@
 """
-Regression tests for the Router Core re-sync to upstream ``273c2af``.
+Regression tests for the Router Core re-sync to upstream ``273c2af``, kept in
+step with upstream ``53fe783``.
 
 1:1 ports of upstream ``hardening.test.ts`` (the 2026-11 router-core audit:
 inputs that produced a wrong classification, a NaN ranking, an unbounded scan
-or a fabricated figure) plus the 2026-11-08 capability snapshot checks. The
+or a fabricated figure) plus the capability snapshot checks. The
 upstream cases added before ``8773a99`` live in ``test_router_core.py``;
 ``test_router_core_snapshot.py`` holds the full-decision parity.
 """
@@ -33,12 +34,15 @@ def _price(input_price: float, output_price: float) -> dict[str, float]:
     return {"input_price": input_price, "output_price": output_price}
 
 
-# ─── model-capabilities: 2026-11-08 sync ───
+# ─── model-capabilities: 2026-11-27 sync ───
 
 
-def test_snapshot_retains_a_routed_model_absent_from_the_listing():
-    # kimi-k3 left the 2026-11-08 listing but is still served and still routed.
-    assert DEFAULT_MODEL_CAPABILITIES["moonshot/kimi-k3"]["supports_tools"] is True
+def test_snapshot_covers_the_kimi_slot_successor():
+    # kimi-k3 was retained through the 2026-11-08 sync only because it was still
+    # routed. The Kimi slot moved to kimi-k3.1-pro (now tool-probed), so the
+    # 2026-11-27 sync drops kimi-k3 and the successor carries the evidence.
+    assert "moonshot/kimi-k3" not in DEFAULT_MODEL_CAPABILITIES
+    assert DEFAULT_MODEL_CAPABILITIES["moonshot/kimi-k3.1-pro"]["supports_tools"] is True
 
 
 @pytest.mark.parametrize(
@@ -55,11 +59,11 @@ _HARDENING_PRICING = {
     "anthropic/claude-sonnet-5": _price(3, 15),
     "anthropic/claude-opus-4.8": _price(5, 25),
     "openai/gpt-5.3-codex": _price(1.75, 14),
-    "openai/gpt-5-mini": _price(0.25, 2),
-    "google/gemini-3.5-flash": _price(1.5, 9),
+    "openai/gpt-5.6-luna": _price(0.2, 1.2),
+    "google/gemini-3.6-flash": _price(0.75, 3.75),
     "google/gemini-2.5-flash": _price(0.3, 2.5),
     "deepseek/deepseek-v4-pro": _price(0.435, 0.87),
-    "moonshot/kimi-k3": _price(3, 15),
+    "moonshot/kimi-k3.1-pro": _price(2, 10),
 }
 
 
@@ -300,7 +304,8 @@ def test_japanese_extraction_does_not_get_the_mandarin_band():
     )
     assert decision["task_type"] == "extraction"
     kimi = next(
-        (row for row in decision["candidate_scores"] if row["model"] == "moonshot/kimi-k3"), None
+        (row for row in decision["candidate_scores"] if row["model"] == "moonshot/kimi-k3.1-pro"),
+        None,
     )
     if kimi is not None:
         assert kimi["quality"] < 1

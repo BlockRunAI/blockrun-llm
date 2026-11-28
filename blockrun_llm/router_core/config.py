@@ -2,9 +2,8 @@
 Default Routing Config
 
 Python port of ``@blockrun/router-core`` ``config.ts`` (upstream commit
-``273c2af``; the file is unchanged since ``e38958b``, 2026-09-29, so it is the
-same table the TypeScript SDK bundles). V3.5: every tier rung is a public
-catalog id.
+``53fe783``, 2026-11-27, so it is the same table the TypeScript SDK bundles).
+V3.5: every tier rung is a public catalog id.
 
 All routing parameters as a module constant. Hosts override by passing their
 own ``RoutingConfig`` in ``RouterOptions["config"]``.
@@ -51,7 +50,12 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
         "affinity_floor_gap": {"auto": 0.1, "eco": 0.22, "premium": 0.05},
     },
     "classifier": {
-        "llm_model": "google/gemini-2.5-flash",
+        # gemini-2.5-flash until Google retired it on 2026-12-01 (the gateways
+        # redirect it to 3.5 Flash-Lite). Nothing in this package or ClawRouter
+        # reads llm_model today. Before wiring it, note that 3.5 Flash-Lite always
+        # thinks (it rejects a thinking budget of 0), so llm_max_tokens 10 may be
+        # spent on reasoning before any label is emitted.
+        "llm_model": "google/gemini-3.5-flash-lite",
         "llm_max_tokens": 10,
         "llm_temperature": 0,
         "prompt_truncation_chars": 500,
@@ -1087,32 +1091,94 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
     #
     # Latency figures in comments are the 2026-08-29 gateway probe
     # (model-profiles.generated.json); prices are the catalog list.
+    #
+    # Retirements 2026-11-24 (owner-approved; the gateways redirect each id
+    # before pricing, so a stale name here is a silent model swap, not an error):
+    #  - google/gemini-3.5-flash -> google/gemini-3.6-flash. Google has served
+    #    3.6 Flash under the 3.5 name since ~2026-10-10. Each 3.5 rung now names
+    #    3.6 at the same position; where 3.6 already sat in the same chain, the
+    #    later of the two is dropped, so the order of the models actually served
+    #    is unchanged. 3.6 inherits 3.5's affinity values, carried, not measured
+    #    (portfolio.ts).
+    #  - openai/o4-mini (and o1, o3-mini) -> openai/gpt-5.4-mini, at the same
+    #    position. Dead at OpenAI since 2026-10-23 and on Azure since 2026-11-19.
+    #
+    # Retirements 2026-12-01 (Google retires Gemini 2.5; the gateways redirect):
+    #  - google/gemini-2.5-flash -> google/gemini-3.5-flash-lite (same
+    #    $0.30/$2.50), in place, with the same dedupe rule. 3.5 Flash-Lite has
+    #    no vision tag where 2.5 Flash had one, so a SIMPLE vision turn now
+    #    falls past it to the next vision-capable rung instead of reaching a
+    #    redirected model that would drop the image.
+    #  - google/gemini-2.5-pro -> google/gemini-3.8-flash ($0.75/$3.75), in
+    #    place.
+    #
+    # Retirements 2026-12-11 (OpenAI shuts down o3, gpt-5-mini and gpt-5-nano —
+    # developers.openai.com/api/docs/deprecations, notice 2026-06-11; the
+    # gateways redirect each and quote the successor):
+    #  - openai/o3 -> openai/gpt-5.4-mini ($2/$8 -> $0.75/$4.50). Both o3 rungs
+    #    (auto and premium REASONING) sat directly behind gpt-5.4-mini, so they
+    #    are dropped by the dedupe rule; the order actually served is unchanged.
+    #  - openai/gpt-5-mini -> openai/gpt-5.6-luna ($0.25/$2 -> $0.20/$1.20), in
+    #    place as the agentic MEDIUM primary. Luna inherits gpt-5-mini's
+    #    affinity values, CARRIED, not measured (portfolio.ts) — gpt-5-mini is a
+    #    reasoning model and luna runs without reasoning, so those values are a
+    #    placeholder until a Terminal-Bench/tau2 run on luna.
+    #  - openai/gpt-5-nano is NOT redirected (owner decision 2026-11-24): the
+    #    gateways keep serving it from Azure at its own $0.05/$0.40 until
+    #    2027-02-09. It is hidden and in no chain, and none is added.
+    #
+    # Generation refresh 2026-11-27 (owner-approved). Nothing below is retired
+    # at the gateway — every id it replaces still answers on both chains. The
+    # rule: a fallback rung, or a primary with no calibration behind it, moves
+    # to the same family's newer model when that model costs the same or less
+    # and is tool-verified. Primaries carrying measured trajectory evidence
+    # (Sonnet 5, GPT-4o Mini, Gemini 3.1 Pro's long-context lead) stay until a
+    # calibration run says otherwise, and so do the measured values in
+    # portfolio.ts (BFCL parallel, GPQA, MGSM, BrowseComp, tau2, Terminal-Bench)
+    # and the evidence pools that reach them.
+    #  - claude-opus-5 / -4.8 / -4.7 ($5/$25) -> claude-opus-5.5 ($4/$20), with
+    #    opus-5 kept directly behind it as the in-family hot swap; 4.8 and 4.7
+    #    leave the chains.
+    #  - claude-sonnet-4.6 ($3/$15) -> claude-sonnet-5.5 ($2/$10), in place.
+    #  - grok-4.5 -> grok-4.7 (both $2/$6), in place.
+    #  - gpt-5.4-nano ($0.20/$1.25) -> gpt-6-luna ($0.10/$0.50), in place.
+    #  - gpt-5.5 ($5/$30) and gpt-5.4 ($2.50/$15), adjacent in three COMPLEX
+    #    chains -> one gpt-6.2-sol rung ($2/$10; tool call, 3/3 completions,
+    #    6.3s mean on the 2026-11-27 probe). gpt-5.6-terra stays where it is.
+    #  - premiumTiers.COMPLEX primary: claude-fable-5 ($10/$50) ->
+    #    claude-opus-5.5 ($4/$20), owner decision. Fable 5.2 ($8/$40) is served
+    #    on Base only (Solana answers 503 and does not list it), so it is in no
+    #    chain; Fable 5 leaves the chains.
     # Auto (balanced) tier configs - current default smart routing
     "tiers": {
         "SIMPLE": {
-            "primary": "google/gemini-2.5-flash",  # $0.30/$2.50 — 60% retention (best) in the 2026-03 run; still the fastest quality answer
+            # Was google/gemini-2.5-flash (60% retention, best, in the 2026-03 run)
+            # until its 2026-12-01 retirement. 3.5 Flash-Lite is what the gateways
+            # serve under that name from then on; it was this chain's second
+            # fallback and is dropped there.
+            "primary": "google/gemini-3.5-flash-lite",  # $0.30/$2.50, 1M ctx, thinking mode, no vision
             "fallback": [
                 "google/gemini-3-flash-preview",  # $0.50/$3 — GPQA 5/6 in the 2026-07 calibration
-                "google/gemini-3.5-flash-lite",  # $0.30/$2.50, 1M ctx, thinking mode — same price as 2.5 Flash, newer generation
                 "deepseek/deepseek-chat",  # $0.14/$0.28, 1M ctx
                 "google/gemini-3.1-flash-lite",  # $0.25/$1.50, 1M ctx
                 "openai/gpt-5.6-luna",  # $0.20/$1.20, 1M ctx — GPT-5.6 cost tier (cut 2026-07-30)
-                "openai/gpt-5.4-nano",  # $0.20/$1.25, 1M ctx
+                "openai/gpt-6-luna",  # $0.10/$0.50, 1M ctx, vision + tools — gpt-5.4-nano's successor (2026-11-27)
                 "google/gemini-2.5-flash-lite",  # $0.10/$0.40
                 "nvidia/nemotron-3.5-lightning",  # FREE backstop — NVIDIA free tier (probed 2026-08-30)
             ],
         },
         "MEDIUM": {
-            # Was moonshot/kimi-k2.7 (hidden 2026-08). Gemini 3.5 Flash is the
-            # calibrated successor: MGSM 5/5, GPQA 4/6, extraction band (portfolio.ts).
-            "primary": "google/gemini-3.5-flash",  # $1.50/$9, 1M ctx, vision + tools
+            # Was moonshot/kimi-k2.7 (hidden 2026-08), then Gemini 3.5 Flash — the
+            # calibrated successor (MGSM 5/5, GPQA 4/6, extraction band) — until its
+            # 2026-11-24 retirement. 3.6 Flash is what Google served under that name
+            # since ~10-10; it was this chain's first fallback and is dropped there.
+            "primary": "google/gemini-3.6-flash",  # $0.75/$3.75, 1M ctx, vision + tools — 3.5's affinity, carried
             "fallback": [
-                "google/gemini-3.6-flash",  # $1.50/$7.50 — newest Flash, output 17% cheaper than 3.5; awaiting calibration
                 "zai/glm-5.3-flash",  # $0.15/$0.50, 1M ctx, vision + tools verified live 2026-08-27
                 "openai/gpt-5.6-terra",  # $2/$12, 1M ctx — GPT-5.6 balanced tier
                 "google/gemini-3-flash-preview",  # $0.50/$3
                 "deepseek/deepseek-chat",  # $0.14/$0.28
-                "google/gemini-2.5-flash",  # $0.30/$2.50
+                "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — 2.5 Flash's successor (retired 2026-12-01)
                 "minimax/minimax-m3",  # $0.30/$1.20, 1M ctx
                 "google/gemini-3.1-flash-lite",  # $0.25/$1.50
                 "openai/gpt-5.6-luna",  # $0.20/$1.20
@@ -1122,20 +1188,18 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
         "COMPLEX": {
             "primary": "google/gemini-3.1-pro",  # $2/$12 — proven long-context flagship (portfolio.ts long_context lead)
             "fallback": [
-                "google/gemini-3.6-flash",  # $1.50/$7.50 — Pro-level quality at Flash price (Google's claim; uncalibrated here)
-                "google/gemini-3.5-flash",  # $1.50/$9 — calibrated
-                "anthropic/claude-sonnet-5",  # $3/$15 — near-Opus quality, tau2 + Terminal-Bench calibrated
-                "xai/grok-4.5",  # $2.50/$9 — 503-resistant, independent infra (was grok-4-0709, now hidden)
-                "google/gemini-2.5-pro",  # $1.25/$10
-                "anthropic/claude-sonnet-4.6",  # $3/$15
+                "google/gemini-3.6-flash",  # $0.75/$3.75 — Pro-level quality at Flash price (Google's claim); also 3.5 Flash's successor (3.5 retired 2026-11-24 and was the next rung)
+                "anthropic/claude-sonnet-5",  # $2/$10 — near-Opus quality, tau2 + Terminal-Bench calibrated
+                "xai/grok-4.7",  # $2/$6 — 503-resistant, independent infra (grok-4.5's successor, 2026-11-27)
+                "google/gemini-3.8-flash",  # $0.75/$3.75 — 2.5 Pro's successor (retired 2026-12-01)
+                "anthropic/claude-sonnet-5.5",  # $2/$10 — sonnet-4.6's successor (2026-11-27)
                 "openai/gpt-5.6-terra",  # $2/$12 — GPT-5.6 balanced tier (Sol excluded: #202)
-                "openai/gpt-5.5",  # $5/$30 — prior OpenAI flagship
-                "openai/gpt-5.4",  # $2.50/$15 — previous flagship, benchmarked
+                "openai/gpt-6.2-sol",  # $2/$10, vision + tools (probed 2026-11-27) — replaces gpt-5.5 ($5/$30) and gpt-5.4 ($2.50/$15)
                 "zai/glm-5.3",  # $1.40/$4.40, 1M ctx, always-on thinking — verified live 2026-08-19
-                "moonshot/kimi-k3",  # $3/$15, 1M ctx — Moonshot flagship (K2.7 successor)
-                "deepseek/deepseek-v4-pro",  # $0.435/$0.87 — strongest open-weight reasoner
+                "moonshot/kimi-k3.1-pro",  # $2/$10, 1M ctx — Moonshot flagship (K3 successor)
+                "deepseek/deepseek-v4-pro",  # $1.32/$3.96 — strongest open-weight reasoner
                 "deepseek/deepseek-chat",  # $0.14/$0.28 — cheap last resort
-                "google/gemini-2.5-flash",  # $0.30/$2.50
+                "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — 2.5 Flash's successor (retired 2026-12-01)
             ],
         },
         "REASONING": {
@@ -1143,12 +1207,11 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
             # Reasoner is the cheapest listed reasoner at the same 1M context.
             "primary": "deepseek/deepseek-reasoner",  # $0.14/$0.28, 1M ctx
             "fallback": [
-                "deepseek/deepseek-v4-pro",  # $0.435/$0.87 — calibrated reasoning band 0.95
-                "xai/grok-4.3",  # $1.50/$4, 1M ctx — xAI reasoning model, vision
+                "deepseek/deepseek-v4-pro",  # $1.32/$3.96 — calibrated reasoning band 0.95
+                "xai/grok-4.3",  # $1.25/$2.50, 1M ctx — xAI reasoning model, vision
                 "qwen/qwen3.7-plus",  # $0.32/$1.28, 1M ctx — reasoning; needs a generous max_tokens (thinking is billed)
-                "google/gemini-3.5-flash",  # $1.50/$9 — MGSM 5/5
-                "openai/o4-mini",  # $1.10/$4.40
-                "openai/o3",  # $2/$8
+                "google/gemini-3.6-flash",  # $0.75/$3.75 — 3.5 Flash's successor (MGSM 5/5 on 3.5, carried)
+                "openai/gpt-5.4-mini",  # $0.75/$4.50 — o4-mini's and o3's successor (retired 2026-11-24 and 2026-12-11; o3 was the next rung)
             ],
         },
     },
@@ -1174,7 +1237,7 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
                 "google/gemini-2.5-flash-lite",  # $0.10/$0.40 — cheapest paid rung
                 "zai/glm-5.3-flash",  # $0.15/$0.50, 1M ctx, vision + tools
                 "openai/gpt-5.6-luna",  # $0.20/$1.20, 1M ctx
-                "openai/gpt-5.4-nano",  # $0.20/$1.25
+                "openai/gpt-6-luna",  # $0.10/$0.50 — gpt-5.4-nano's successor (2026-11-27)
                 "google/gemini-3.1-flash-lite",  # $0.25/$1.50
             ],
         },
@@ -1184,9 +1247,9 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
                 "deepseek/deepseek-chat",  # $0.14/$0.28
                 "google/gemini-3.1-flash-lite",  # $0.25/$1.50
                 "openai/gpt-5.6-luna",  # $0.20/$1.20
-                "openai/gpt-5.4-nano",  # $0.20/$1.25
+                "openai/gpt-6-luna",  # $0.10/$0.50 — gpt-5.4-nano's successor (2026-11-27)
                 "google/gemini-2.5-flash-lite",  # $0.10/$0.40
-                "google/gemini-2.5-flash",  # $0.30/$2.50
+                "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — 2.5 Flash's successor (retired 2026-12-01)
             ],
         },
         "COMPLEX": {
@@ -1194,15 +1257,15 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
             "fallback": [
                 "deepseek/deepseek-chat",  # $0.14/$0.28, 1M ctx
                 "minimax/minimax-m3",  # $0.30/$1.20, 1M ctx
-                "deepseek/deepseek-v4-pro",  # $0.435/$0.87
+                "deepseek/deepseek-v4-pro",  # $1.32/$3.96
                 "google/gemini-3.1-flash-lite",  # $0.25/$1.50
-                "google/gemini-2.5-flash",  # $0.30/$2.50
+                "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — 2.5 Flash's successor (retired 2026-12-01)
             ],
         },
         "REASONING": {
             "primary": "deepseek/deepseek-reasoner",  # $0.14/$0.28, 1M ctx — cheapest listed reasoner
             "fallback": [
-                "deepseek/deepseek-v4-pro",  # $0.435/$0.87
+                "deepseek/deepseek-v4-pro",  # $1.32/$3.96
                 "qwen/qwen3.7-plus",  # $0.32/$1.28 — reasoning
                 "minimax/minimax-m3",  # $0.30/$1.20 — reasoning + coding
                 "zai/glm-5.3-flash",  # $0.15/$0.50 — reasoning tokens alongside content
@@ -1210,53 +1273,51 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
         },
     },
     # Premium tier configs - best quality (blockrun/premium)
-    # codex=complex coding, flash=simple coding, sonnet=reasoning/instructions, fable/opus=architecture/PM/audits
+    # codex=complex coding, flash=simple coding, sonnet=reasoning/instructions, opus=architecture/PM/audits
     "premium_tiers": {
         "SIMPLE": {
-            # Was moonshot/kimi-k2.7 (hidden 2026-08).
-            "primary": "google/gemini-3.5-flash",  # $1.50/$9, 1M ctx, vision + tools — calibrated
+            # Was moonshot/kimi-k2.7 (hidden 2026-08), then Gemini 3.5 Flash until
+            # its 2026-11-24 retirement; 3.6 Flash was the first fallback and is
+            # dropped there.
+            "primary": "google/gemini-3.6-flash",  # $0.75/$3.75, 1M ctx, vision + tools — 3.5's affinity, carried
             "fallback": [
-                "google/gemini-3.6-flash",  # $1.50/$7.50 — newest Flash
                 "anthropic/claude-haiku-4.5",  # $1/$5
                 "zai/glm-5.3",  # $1.40/$4.40, 1M ctx
-                "google/gemini-2.5-flash",  # $0.30/$2.50
-                "google/gemini-3.5-flash-lite",  # $0.30/$2.50
+                "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — written where 2.5 Flash sat (retired 2026-12-01); the duplicate after it is dropped
                 "deepseek/deepseek-chat",  # $0.14/$0.28
             ],
         },
         "MEDIUM": {
             "primary": "openai/gpt-5.3-codex",  # $1.75/$14 - 400K context, 128K output — code_edit/debug lead (portfolio.ts)
             "fallback": [
-                "anthropic/claude-sonnet-5",  # $3/$15 — code_agent band 0.98
-                "moonshot/kimi-k3",  # $3/$15, 1M ctx — Moonshot flagship
+                "anthropic/claude-sonnet-5",  # $2/$10 — code_agent band 0.98
+                "moonshot/kimi-k3.1-pro",  # $2/$10, 1M ctx — Moonshot flagship
                 "zai/glm-5.3",  # $1.40/$4.40 — long-horizon coding
-                "google/gemini-3.6-flash",  # $1.50/$7.50
-                "google/gemini-3.5-flash",  # $1.50/$9
-                "google/gemini-2.5-pro",  # $1.25/$10
-                "xai/grok-4.5",  # $2.50/$9
-                "anthropic/claude-sonnet-4.6",  # $3/$15
+                "google/gemini-3.6-flash",  # $0.75/$3.75 (3.5 Flash, the next rung, retired 2026-11-24)
+                "google/gemini-3.8-flash",  # $0.75/$3.75 — 2.5 Pro's successor (retired 2026-12-01)
+                "xai/grok-4.7",  # $2/$6 — grok-4.5's successor (2026-11-27)
+                "anthropic/claude-sonnet-5.5",  # $2/$10 — sonnet-4.6's successor (2026-11-27)
                 "openai/gpt-5.6-terra",  # $2/$12
             ],
         },
         "COMPLEX": {
             # fable-5 was promoted here 2026-06-11, force-reverted 2026-06-13 when Anthropic
-            # withdrew the offer, and restored 2026-07-14 now that BlockRun has relisted it.
-            "primary": "anthropic/claude-fable-5",  # Best quality for complex tasks — Mythos-class flagship above Opus ($10/$50, 1M ctx, always-on thinking)
+            # withdrew the offer, and restored 2026-07-14 when BlockRun relisted it.
+            # 2026-11-27 (owner decision): Opus 5.5 takes the slot. Fable 5.2 is
+            # Base-only (Solana 503s it), and Fable 5 / 5.1 cost 2.5x Opus 5.5.
+            "primary": "anthropic/claude-opus-5.5",  # $4/$20, 1M ctx, adaptive thinking, vision + tools (probed 2026-11-27)
             # Fallback chain de-Gemini'd 2026-04-22: when Anthropic 503s, Gemini is
             # also prone to "high demand" 503s (correlated failure — everyone falls
             # back to Google at the same time). Prefer in-family → xAI → Moonshot →
             # OpenAI flagship → Z.AI → DeepSeek → NVIDIA free instead.
             "fallback": [
-                "anthropic/claude-opus-5",  # in-family hot swap first (half the price, 1M ctx + adaptive thinking)
-                "anthropic/claude-opus-4.8",  # in-family hot swap (identical cost to 5)
-                "anthropic/claude-opus-4.7",  # in-family hot swap (identical cost to 4.8)
+                "anthropic/claude-opus-5",  # in-family hot swap first ($5/$25, 1M ctx + adaptive thinking); 4.8 and 4.7 left 2026-11-27
                 "anthropic/claude-sonnet-5",  # Sonnet-tier drop-down, near-Opus quality
-                "anthropic/claude-sonnet-4.6",
-                "xai/grok-4.5",  # xAI flagship — 503-resistant, direct-xAI SKU
-                "moonshot/kimi-k3",  # Moonshot flagship, independent infra
+                "anthropic/claude-sonnet-5.5",  # $2/$10 — sonnet-4.6's successor (2026-11-27)
+                "xai/grok-4.7",  # xAI flagship — 503-resistant, direct-xAI SKU
+                "moonshot/kimi-k3.1-pro",  # Moonshot flagship, independent infra
                 "openai/gpt-5.6-terra",  # GPT-5.6 balanced tier — stable (Sol excluded: #202)
-                "openai/gpt-5.5",  # Prior OpenAI flagship — 1M+ ctx, native agent + computer use
-                "openai/gpt-5.4",  # Previous flagship (slow but stable, benchmarked at 6,213ms)
+                "openai/gpt-6.2-sol",  # OpenAI flagship tier, $2/$10 — replaces gpt-5.5 and gpt-5.4 (2026-11-27)
                 "openai/gpt-5.3-codex",
                 "zai/glm-5.3",  # Z.AI flagship, 1M ctx
                 "deepseek/deepseek-v4-pro",  # strongest open-weight reasoner
@@ -1267,17 +1328,15 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
         "REASONING": {
             # Sonnet 5 promoted over Sonnet 4.6 (same price; reasoning band 0.98 for both,
             # plus Sonnet 5's tau2/BrowseComp trajectory evidence).
-            "primary": "anthropic/claude-sonnet-5",  # $3/$15, 1M ctx, adaptive thinking
+            "primary": "anthropic/claude-sonnet-5",  # $2/$10, 1M ctx, adaptive thinking
             "fallback": [
-                "anthropic/claude-sonnet-4.6",  # in-family hot swap — same cost
-                "anthropic/claude-opus-5",  # Newest flagship Opus w/ adaptive thinking
-                "anthropic/claude-opus-4.8",  # Prior flagship Opus — identical cost to 5
-                "anthropic/claude-opus-4.7",  # Flagship Opus w/ adaptive thinking
-                "xai/grok-4.5",  # reasoning band 0.94
+                "anthropic/claude-sonnet-5.5",  # in-family hot swap — same cost (sonnet-4.6's successor, 2026-11-27)
+                "anthropic/claude-opus-5.5",  # Newest flagship Opus w/ adaptive thinking, $4/$20
+                "anthropic/claude-opus-5",  # Prior flagship Opus — in-family hot swap ($5/$25)
+                "xai/grok-4.7",  # reasoning band 0.94 (grok-4.5's prior, carried)
                 "deepseek/deepseek-v4-pro",  # reasoning band 0.95
-                "xai/grok-4.3",  # $1.50/$4 — xAI reasoning model
-                "openai/o4-mini",  # $1.10/$4.40
-                "openai/o3",  # $2/$8
+                "xai/grok-4.3",  # $1.25/$2.50 — xAI reasoning model
+                "openai/gpt-5.4-mini",  # $0.75/$4.50 — o4-mini's and o3's successor (retired 2026-11-24 and 2026-12-11; o3 was the next rung)
             ],
         },
     },
@@ -1289,40 +1348,40 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
                 "openai/gpt-5.6-luna",  # $0.20/$1.20 — lightweight agentic tier of GPT-5.6
                 "zai/glm-5.3-flash",  # $0.15/$0.50 — tool calls verified live 2026-08-27
                 "anthropic/claude-haiku-4.5",  # $1/$5
-                "google/gemini-2.5-flash",  # $0.30/$2.50
+                "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — 2.5 Flash's successor (retired 2026-12-01)
             ],
         },
         "MEDIUM": {
-            # Was moonshot/kimi-k2.7 (hidden 2026-08). GPT-5 Mini carries the
-            # Terminal-Bench and tau2 trajectory evidence in portfolio.ts.
-            "primary": "openai/gpt-5-mini",  # $0.25/$2 — 4/7 Terminal-Bench, 5/6 tau2 airline
+            # Was moonshot/kimi-k2.7 (hidden 2026-08), then GPT-5 Mini — which
+            # carries the Terminal-Bench and tau2 trajectory evidence in
+            # portfolio.ts — until its 2026-12-11 retirement. GPT-5.6 Luna is what
+            # the gateways serve under that name from then on.
+            "primary": "openai/gpt-5.6-luna",  # $0.20/$1.20, 1M ctx, vision + tools — gpt-5-mini's affinity (4/7 Terminal-Bench, 5/6 tau2 airline), carried
             "fallback": [
-                "google/gemini-3.5-flash",  # $1.50/$9 — tool_agent band 0.88
+                "google/gemini-3.6-flash",  # $0.75/$3.75 — tool_agent band 0.88 (3.5's, carried)
                 "zai/glm-5.3-flash",  # $0.15/$0.50 — tools verified
                 "openai/gpt-5.6-terra",  # $2/$12
                 "openai/gpt-4o-mini",  # $0.15/$0.60 — reliable tool calling
                 "anthropic/claude-haiku-4.5",  # $1/$5
                 "deepseek/deepseek-chat",  # $0.14/$0.28
-                "moonshot/kimi-k3",  # $3/$15 — tool_agent band 0.85
+                "moonshot/kimi-k3.1-pro",  # $2/$10 — tool_agent band 0.85
             ],
         },
         "COMPLEX": {
             # Sonnet 5 promoted over Sonnet 4.6: tau2 airline + retail reward 1.0,
             # Terminal-Bench safety band lead (portfolio.ts).
-            "primary": "anthropic/claude-sonnet-5",  # $3/$15 — best agentic quality per trajectory evidence
+            "primary": "anthropic/claude-sonnet-5",  # $2/$10 — best agentic quality per trajectory evidence
             # Fallback chain de-Gemini'd 2026-04-22: Gemini's "high demand" 503s
             # correlate with Anthropic outages (everyone falls back together).
             # Prefer 503-resistant providers first.
             "fallback": [
-                "anthropic/claude-sonnet-4.6",  # in-family hot swap — same cost
-                "anthropic/claude-opus-5",  # Newest flagship Opus — in-family hot swap
-                "anthropic/claude-opus-4.8",  # Prior flagship Opus — identical cost to 5
-                "anthropic/claude-opus-4.7",  # Flagship Opus — in-family hot swap
-                "xai/grok-4.5",  # xAI flagship — strong tool use, independent infra
-                "moonshot/kimi-k3",  # Moonshot flagship — independent infra
+                "anthropic/claude-sonnet-5.5",  # in-family hot swap — same cost (sonnet-4.6's successor, 2026-11-27)
+                "anthropic/claude-opus-5.5",  # Newest flagship Opus — in-family hot swap, $4/$20
+                "anthropic/claude-opus-5",  # Prior flagship Opus — in-family hot swap ($5/$25)
+                "xai/grok-4.7",  # xAI flagship — strong tool use, independent infra
+                "moonshot/kimi-k3.1-pro",  # Moonshot flagship — independent infra
                 "openai/gpt-5.6-terra",  # GPT-5.6 balanced tier — stable (Sol excluded: #202)
-                "openai/gpt-5.5",  # Prior flagship — native agent + computer use (exactly the agentic-tier use case)
-                "openai/gpt-5.4",  # Previous flagship — reliable
+                "openai/gpt-6.2-sol",  # OpenAI flagship tier, $2/$10, tools verified — replaces gpt-5.5 and gpt-5.4 (2026-11-27)
                 "openai/gpt-5.3-codex",  # code_agent lead
                 "zai/glm-5.3",  # long-horizon coding
                 "deepseek/deepseek-v4-pro",  # retail high-risk 3/3
@@ -1331,13 +1390,12 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
             ],
         },
         "REASONING": {
-            "primary": "anthropic/claude-sonnet-5",  # $3/$15 — strong tool use + adaptive thinking
+            "primary": "anthropic/claude-sonnet-5",  # $2/$10 — strong tool use + adaptive thinking
             "fallback": [
-                "anthropic/claude-sonnet-4.6",  # in-family hot swap — same cost
-                "anthropic/claude-opus-5",  # Newest flagship Opus w/ adaptive thinking
-                "anthropic/claude-opus-4.8",  # Prior flagship Opus — identical cost to 5
-                "anthropic/claude-opus-4.7",  # Flagship Opus w/ adaptive thinking
-                "xai/grok-4.5",  # reasoning band 0.94
+                "anthropic/claude-sonnet-5.5",  # in-family hot swap — same cost (sonnet-4.6's successor, 2026-11-27)
+                "anthropic/claude-opus-5.5",  # Newest flagship Opus w/ adaptive thinking, $4/$20
+                "anthropic/claude-opus-5",  # Prior flagship Opus — in-family hot swap ($5/$25)
+                "xai/grok-4.7",  # reasoning band 0.94 (grok-4.5's prior, carried)
                 "deepseek/deepseek-v4-pro",  # reasoning band 0.95
                 "deepseek/deepseek-reasoner",  # $0.14/$0.28
             ],

@@ -4,6 +4,47 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.24.0 — 2026-11-27
+
+### Changed
+- **`router_core` re-synced to upstream `@blockrun/router-core` `53fe783`**
+  (was `273c2af`). All 88 cross-language snapshot decisions match the
+  TypeScript engine, model and tier included.
+  - **Retired model ids are routed to their successors.** The gateways
+    silently redirect a retired id to another model, so a stale id in a chain
+    meant the router named one model while another answered and was billed.
+    Every chain now names the model that actually answers:
+    `gemini-3.5-flash` → `gemini-3.6-flash`, `gemini-2.5-flash` →
+    `gemini-3.5-flash-lite`, `gemini-2.5-pro` → `gemini-3.8-flash`,
+    `o4-mini` and `o3` → `gpt-5.4-mini`, `gpt-5-mini` → `gpt-5.6-luna`. Where
+    the successor already sat in the same chain, the duplicate rung is
+    dropped, so the order of models served is unchanged. The SIMPLE primary is
+    now `gemini-3.5-flash-lite`, which has no vision, so a SIMPLE image turn
+    falls through to the next vision-capable rung. `gpt-5-nano` is still
+    served (until 2027-02-09) and stays out of every chain.
+  - **Generation refresh.** Fallback rungs and uncalibrated primaries move to
+    the same family's newer, same-or-cheaper, tool-verified model:
+    `claude-sonnet-4.6` → `claude-sonnet-5.5`, `grok-4.5` → `grok-4.7`,
+    `gpt-5.4-nano` → `gpt-6-luna`, `gpt-5.5` + `gpt-5.4` → one `gpt-6.2-sol`
+    rung, `claude-opus-4.8` / `4.7` → `claude-opus-5.5` (with `claude-opus-5`
+    behind it), and the Kimi slot `kimi-k3` → `kimi-k3.1-pro`. Primaries with
+    measured evidence (Claude Sonnet 5, GPT-4o Mini, Gemini 3.1 Pro) are
+    unchanged.
+  - **Premium COMPLEX is now led by Claude Opus 5.5** ($4/$20) instead of
+    Claude Fable 5 ($10/$50). Fable 5.2 is served on Base only, so it is in no
+    chain.
+  - Task-affinity values follow the renamed models. Values measured on the
+    retired model are carried to its successor and marked as carried, not
+    re-measured. Kimi K3.1 Pro's math band was measured against K3 on 50 MGSM
+    rows and sits at 0.88 (K3 was 0.9).
+  - The tool-call rescue list adds the Gemini 4 line (Argon, Carbon, Hydrogen,
+    Neon), GPT-6.2 Sol and Astra, and GPT-5.6 Luna Pro, and drops
+    `gpt-6-sol`, `gpt-6.1-sol` and `gpt-6-astra`.
+  - The capability snapshot is synced to the 2026-11-27 catalog: newly
+    tool-verified models are marked tool-capable, and `kimi-k3`, `o1`,
+    `o3-mini`, `o4-mini` and `cohere/north-mini-code` leave the snapshot.
+    Model performance profiles are refreshed from upstream.
+
 ### Fixed
 - **Routing `cost_estimate` includes the platform fee.** blockrun.ai and
   sol.blockrun.ai charge per-token paid chat its list rates times
