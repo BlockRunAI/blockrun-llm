@@ -21,6 +21,11 @@ All notable changes to blockrun-llm will be documented in this file.
   - The capability snapshot is synced to the 2026-11-28 catalog (93 text
     models), and model performance profiles are refreshed from upstream
     (five new profiles).
+  - `scripts/port_router_core_capabilities.py` regenerates
+    `model_capabilities.py` from a router-core checkout (`--router-core
+    <path> --ref <sha>`) or a copy of `model-capabilities.ts`; `--check`
+    verifies the committed file. Run on `92f77ec` it reproduces the committed
+    file byte for byte, and on `53fe783` it reproduces the 1.24.0 port.
 
 ## 1.24.0 — 2026-11-27
 
