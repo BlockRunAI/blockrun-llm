@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.24.0 — 2026-11-27
+
 ### Changed
 - **`router_core` re-synced to upstream `@blockrun/router-core` `53fe783`**
   (was `273c2af`). All 88 cross-language snapshot decisions match the
