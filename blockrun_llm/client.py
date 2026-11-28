@@ -278,7 +278,7 @@ def _should_fallback(exc: Exception) -> bool:
 
 
 # The gateway states the output-token ceiling it actually quoted in the 402's
-# ``resource.description``, e.g. "claude-opus-4.8 ... 128000 max output tokens".
+# ``resource.description``, e.g. "claude-opus-5.5 ... 128000 max output tokens".
 #
 # The alternation is bounded on both branches and the leading lookbehind stops a
 # match from starting mid-number, so there is no super-linear backtracking. The
@@ -982,7 +982,7 @@ class LLMClient:
 
         Example:
             decision = client.route("Prove the Riemann hypothesis")
-            print(decision.model)       # 'deepseek/deepseek-v4-pro'
+            print(decision.model)       # 'google/gemini-3.6-flash'
             print(decision.task_type)   # 'reasoning'
             print(decision.candidates)  # ordered fallback chain
         """
@@ -1033,7 +1033,7 @@ class LLMClient:
         Example:
             result = client.smart_chat("What is 2+2?")
             print(result.response)         # '4'
-            print(result.model)            # 'google/gemini-3.5-flash'
+            print(result.model)            # 'google/gemini-3.6-flash'
             print(result.routing.method)   # 'portfolio'
             print(f"Saved {result.routing.savings * 100:.0f}%")
 
@@ -1201,7 +1201,7 @@ class LLMClient:
         Simple 1-line chat interface.
 
         Args:
-            model: Model ID (e.g., "openai/gpt-5.2", "anthropic/claude-sonnet-4.6", "openai/gpt-5.2")
+            model: Model ID (e.g., "openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5")
             prompt: User message
             system: Optional system prompt
             max_tokens: Max tokens to generate (default: 1024)

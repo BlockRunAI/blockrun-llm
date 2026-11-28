@@ -40,10 +40,10 @@ class ArbitrageAnalyzer:
 
     # Model recommendations by use case
     MODELS = {
-        "fast": "openai/gpt-5.4-nano",  # $0.20/M input - quick analysis
+        "fast": "openai/gpt-6-luna",  # $0.10/M input - quick analysis
         "balanced": "anthropic/claude-haiku-4.5",  # $1.00/M input - good reasoning
-        "deep": "anthropic/claude-sonnet-4.6",  # $3.00/M input - thorough analysis
-        "frontier": "openai/gpt-5.5",  # $5.00/M input - latest capabilities (1M context)
+        "deep": "anthropic/claude-sonnet-5.5",  # $2.00/M input - thorough analysis
+        "frontier": "openai/gpt-6.2-sol",  # $2.00/M input - latest capabilities (1.05M context)
     }
 
     def __init__(self, model_tier: str = "fast"):

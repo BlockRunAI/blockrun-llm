@@ -28,12 +28,12 @@ or ~/.blockrun/.session — the key never leaves the host.
 
 Examples
 --------
-    # Solana gateway, claude-opus-4.7, 30 reqs @ concurrency 5, + cache probe
-    python benchmark_claude.py --chain solana --model anthropic/claude-opus-4.7 \
+    # Solana gateway, claude-opus-5.5, 30 reqs @ concurrency 5, + cache probe
+    python benchmark_claude.py --chain solana --model anthropic/claude-opus-5.5 \
         --requests 30 --concurrency 5 --cache-probe
 
     # Base gateway, sonnet, quick 10-req smoke
-    python benchmark_claude.py --chain base --model anthropic/claude-sonnet-4.6 \
+    python benchmark_claude.py --chain base --model anthropic/claude-sonnet-5.5 \
         --requests 10 --concurrency 3
 """
 from __future__ import annotations
@@ -248,7 +248,7 @@ class Bench:
 def main() -> None:
     p = argparse.ArgumentParser(description="Claude E2E benchmark via BlockRun gateway")
     p.add_argument("--chain", choices=["solana", "base"], default="solana")
-    p.add_argument("--model", default="anthropic/claude-opus-4.7")
+    p.add_argument("--model", default="anthropic/claude-opus-5.5")
     p.add_argument("--api-url", default=None, help="override gateway URL")
     p.add_argument("--requests", type=int, default=20)
     p.add_argument("--concurrency", type=int, default=5)

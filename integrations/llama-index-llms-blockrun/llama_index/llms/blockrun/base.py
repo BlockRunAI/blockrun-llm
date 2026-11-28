@@ -88,7 +88,7 @@ class BlockRun(FunctionCallingLLM):
     """BlockRun LLM: one OpenAI-compatible gateway, paid per call in USDC over x402.
 
     Every BlockRun chat model is reachable through this class, addressed by its
-    catalog id (``openai/gpt-5.5``, ``anthropic/claude-sonnet-4.6``,
+    catalog id (``openai/gpt-6.2-sol``, ``anthropic/claude-sonnet-5.5``,
     ``deepseek/deepseek-chat`` ...). The full list is at
     https://blockrun.ai/api/v1/models.
 
@@ -112,18 +112,18 @@ class BlockRun(FunctionCallingLLM):
             from llama_index.llms.blockrun import BlockRun
 
             # Pays in USDC on Base (the default chain).
-            llm = BlockRun(model="openai/gpt-5.5")
+            llm = BlockRun(model="openai/gpt-6.2-sol")
             print(llm.complete("Paris is the capital of"))
 
             # Pays in USDC on Solana.
-            llm = BlockRun(model="openai/gpt-5.5", chain="solana")
+            llm = BlockRun(model="openai/gpt-6.2-sol", chain="solana")
 
             # Refuse any single call quoted above $0.05 before signing it.
-            llm = BlockRun(model="openai/gpt-5.5", max_cost_per_call=0.05)
+            llm = BlockRun(model="openai/gpt-6.2-sol", max_cost_per_call=0.05)
 
     """
 
-    model: str = Field(description="BlockRun model id, e.g. 'openai/gpt-5.5'.")
+    model: str = Field(description="BlockRun model id, e.g. 'openai/gpt-6.2-sol'.")
     chain: Chain = Field(
         default="base",
         description="Chain the wallet pays from: 'base' (USDC on Base) or 'solana' (USDC on Solana).",

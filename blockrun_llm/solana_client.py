@@ -1168,7 +1168,7 @@ class SolanaLLMClient:
 
         Example:
             result = client.smart_chat("What is 2+2?")
-            print(result.model)            # 'google/gemini-2.5-flash'
+            print(result.model)            # 'google/gemini-3.6-flash'
             print(result.routing.method)   # 'portfolio'
         """
         decision = route_with_catalog(
@@ -4172,7 +4172,7 @@ class AsyncSolanaLLMClient:
 
         client = AsyncSolanaLLMClient()                  # SOLANA_WALLET_KEY env
         resp = await client.chat_completion(
-            "openai/gpt-5.5",
+            "openai/gpt-6.2-sol",
             [{"role": "user", "content": "gm Solana"}],
         )
         await client.close()

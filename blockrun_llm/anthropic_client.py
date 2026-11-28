@@ -9,7 +9,7 @@ Usage:
 
     client = AnthropicClient()
     response = client.messages.create(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         max_tokens=1024,
         messages=[{"role": "user", "content": "Hello!"}]
     )
@@ -116,7 +116,7 @@ class AnthropicClient:
 
         client = AnthropicClient()
         response = client.messages.create(
-            model="claude-sonnet-4-6",
+            model="claude-sonnet-5-5",
             max_tokens=1024,
             messages=[{"role": "user", "content": "Hello!"}]
         )
@@ -124,7 +124,7 @@ class AnthropicClient:
 
         # Works with any BlockRun model in Anthropic format
         response = client.messages.create(
-            model="openai/gpt-5.5",
+            model="openai/gpt-6.2-sol",
             max_tokens=1024,
             messages=[{"role": "user", "content": "Hello from GPT!"}]
         )

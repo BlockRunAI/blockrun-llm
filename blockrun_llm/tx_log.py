@@ -6,7 +6,7 @@ When a client is constructed with ``transaction_log=True`` (or with the
 line to a project-local file — default ``./log/transactions.log``. The
 format is designed to be eyeballable in a terminal and ``grep``-friendly::
 
-    2026-05-21 15:44:46  chat  anthropic/claude-sonnet-4.6    in=    3  out=4  $0.034137  0x6513d128...
+    2026-05-21 15:44:46  chat  anthropic/claude-sonnet-5.5    in=    3  out=4  $0.034137  0x6513d128...
 
 Columns (single space between blocks, two spaces between fields):
 
@@ -426,7 +426,7 @@ class TransactionLogger:
             request=body,
             response=chat_response,
             cost_usd=0.034137,
-            model="anthropic/claude-sonnet-4.6",
+            model="anthropic/claude-sonnet-5.5",
             settlement={"tx_hash": "0x6513d128…"},
         )
 
