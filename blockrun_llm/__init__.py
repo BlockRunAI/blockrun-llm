@@ -200,7 +200,7 @@ from .wallet import (
     create_wallet as generate_wallet,  # User-friendly alias
 )
 
-__version__ = "1.24.1"
+__version__ = "1.24.2"
 __all__ = [
     "DECISIONS_DEFAULT_MODEL",
     "DEFAULT_API_KEY_URL",
@@ -336,6 +336,6 @@ __all__ = [
     # Entry point for agents (auto-creates wallet)
     "setup_agent_wallet",
     "status",
-    # Testnet convenience functions
+    # Retired testnet helpers: importable, raise RetiredEndpointError when called
     "testnet_client",
 ]

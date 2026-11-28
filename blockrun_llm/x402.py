@@ -20,7 +20,9 @@ from eth_account.messages import encode_typed_data
 BASE_CHAIN_ID = 8453
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 
-# Chain and token constants for testnet (Base Sepolia)
+# Chain and token constants for Base Sepolia. BlockRun's testnet gateway on it
+# was retired on 2026-10-02; the chain stays in EVM_NETWORKS so the x402 signer
+# can still pay a 402 from any other server that names it.
 BASE_SEPOLIA_CHAIN_ID = 84532
 USDC_BASE_SEPOLIA = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
 
@@ -88,7 +90,7 @@ EVM_NETWORKS: dict[str, dict] = {
         ),
     },
 }
-# The pre-CAIP alias this SDK accepted for the testnet.
+# The pre-CAIP alias this SDK accepted for Base Sepolia.
 _NETWORK_ALIASES = {"base-sepolia": "eip155:84532"}
 
 

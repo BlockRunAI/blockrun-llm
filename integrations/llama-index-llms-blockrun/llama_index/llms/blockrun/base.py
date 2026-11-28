@@ -165,8 +165,8 @@ class BlockRun(FunctionCallingLLM):
     api_url: str | None = Field(
         default=None,
         description=(
-            "Gateway URL override, e.g. https://testnet.blockrun.ai/api for Base "
-            "Sepolia. Unset uses the chain's mainnet gateway."
+            "Gateway URL override, e.g. https://arc.blockrun.ai/api for Circle "
+            "Arc. Unset uses the chain's mainnet gateway."
         ),
     )
     timeout: float | None = Field(

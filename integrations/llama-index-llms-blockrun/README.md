@@ -117,7 +117,7 @@ https://blockrun.ai/api/v1/models.
 | `max_tokens`                | unset            | The SDK sends 1024 when unset                                                            |
 | `context_window`            | from catalog     | Read once from `/v1/models`; set it to skip that request                                 |
 | `max_cost_per_call`         | unset            | USD ceiling per call                                                                     |
-| `api_url`                   | chain's mainnet  | `https://testnet.blockrun.ai/api` for Base Sepolia                                       |
+| `api_url`                   | chain's mainnet  | `https://arc.blockrun.ai/api` for Circle Arc                                             |
 | `timeout`                   | 600 s            | Reasoning models can think for minutes                                                   |
 | `additional_kwargs`         | `{}`             | Sent with every request, e.g. `top_p`, `stop`, `response_format`                         |
 | `is_function_calling_model` | `True`           | Set `False` for a model without tool support                                             |

@@ -216,13 +216,13 @@ class TestClientSelection:
     def test_set_options_are_passed(self, recorded: dict[str, Any]) -> None:
         BlockRun(
             model=MODEL,
-            api_url="https://testnet.blockrun.ai/api",
+            api_url="https://arc.blockrun.ai/api",
             timeout=30,
             max_cost_per_call=0.05,
         )._get_client()
         assert recorded["LLMClient"] == {
             "private_key": None,
-            "api_url": "https://testnet.blockrun.ai/api",
+            "api_url": "https://arc.blockrun.ai/api",
             "timeout": 30,
             "max_cost_per_call": 0.05,
         }

@@ -138,7 +138,10 @@ def _add_filter_args(p: argparse.ArgumentParser) -> None:
         "--network",
         type=str,
         default=None,
-        help="filter to one network (base-mainnet / base-sepolia / solana-mainnet)",
+        help=(
+            "filter to one network (base-mainnet / solana-mainnet; base-sepolia on "
+            "records from the testnet, retired 2026-10-02)"
+        ),
     )
 
 
