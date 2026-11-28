@@ -227,10 +227,6 @@ def preflight() -> LLMClient:
 
     client = LLMClient()
 
-    if client.is_testnet():
-        sys.stderr.write("ERROR: client resolved to testnet. refusing to run.\n")
-        sys.exit(2)
-
     print(f"wallet     : {mask_address(client.get_wallet_address())}")
     print(f"api url    : {client.api_url}")
     print("network    : Base mainnet")

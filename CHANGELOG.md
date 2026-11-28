@@ -4,6 +4,38 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.24.2 — 2026-11-28
+
+### Removed
+- **The BlockRun testnet is gone.** `testnet.blockrun.ai` (Base Sepolia,
+  chain 84532) was retired on 2026-10-02 and no longer resolves, so the SDK
+  stops offering it. Nothing is removed from the import surface:
+  - `testnet_client()` and `async_testnet_client()` stay importable and in
+    `__all__`, but calling them raises `RetiredEndpointError` naming the
+    retirement date and the replacement, `LLMClient()` / `AsyncLLMClient()`
+    on Base mainnet. `async_testnet_client()` is now a plain function, so it
+    raises at the call whether or not the result is awaited.
+  - `validate_api_url()` refuses the `testnet.blockrun.ai` host with the same
+    error, so `LLMClient(api_url="https://testnet.blockrun.ai/api")`,
+    `BLOCKRUN_API_URL` set to it, and every other client fail at construction
+    instead of with a DNS error on the first request.
+  - `LLMClient.TESTNET_API_URL` / `AsyncLLMClient.TESTNET_API_URL` are kept as
+    deprecated attributes; `is_testnet()` is kept and always returns `False`.
+    `get_balance()` always reads Base mainnet, and a 402 without a `network`
+    defaults to `eip155:8453`.
+  - Base Sepolia stays in the x402 chain table (`EVM_NETWORKS`), so the signer
+    can still pay a 402 from any other server that names it.
+  - For development without spending USDC, use the free models
+    (`routing_profile="free"`): they settle $0, so an unfunded wallet works.
+
+### Docs
+- README: the "Testnet Usage" section, the testnet model table and the Base
+  Testnet row of the chains table are replaced by a short "Testnet (retired)"
+  note with the one-line migration. The API-key section no longer mentions a
+  `get_balance_testnet()` helper the SDK never had.
+- llama-index-llms-blockrun: the `api_url` example is now Circle Arc
+  (`https://arc.blockrun.ai/api`) instead of the retired testnet.
+
 ## 1.24.1 — 2026-11-27
 
 ### Changed

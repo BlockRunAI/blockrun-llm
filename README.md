@@ -23,7 +23,6 @@
 | **Solana** | Solana Mainnet | USDC (SPL), gasless — the facilitator pays the fee | ✅ Recommended for x402 |
 | **Base** | Base Mainnet (Chain ID: 8453) | USDC | ✅ |
 | **Arc** | Circle Arc (Chain ID: 5042) — `arc.blockrun.ai` | USDC (Arc's native token), settled by Circle — no gas per call | ✅ |
-| **Base Testnet** | Base Sepolia (Chain ID: 84532) | Testnet USDC | ✅ Development |
 
 **Protocol:** x402 v2 on the wallet rails; plain bearer auth on the API-key rail.
 
@@ -381,7 +380,7 @@ overrides the account-rail host; it is deliberately not `BLOCKRUN_API_URL`,
 which names an x402 gateway — an API-key client following that would send your
 key to a host configured for a different rail.
 
-**What changes.** `get_balance()`, `get_balance_testnet()` and `onramp()` raise
+**What changes.** `get_balance()` and `onramp()` raise
 a `ValueError` pointing at the dashboard rather than answering: returning `0`
 is indistinguishable from an empty wallet, and an agent gating on it would stop
 calling a well-funded account. `get_wallet_address()` returns `""`. Running out
@@ -456,7 +455,7 @@ fixed quote. With `"auto"`, the gateway lists `exact` first; upto is taken only
 when all of these hold:
 
 - the 402 offers an EVM `upto` requirement with `extra.facilitatorAddress`, for
-  USDC on a network the SDK signs on (Base, Base Sepolia);
+  USDC on Base;
 - your wallet holds at least the ceiling in USDC;
 - Permit2 can already pull the ceiling from your wallet, **or** the gateway
   declares the `eip2612GasSponsoring` extension. In that case the SDK also signs
@@ -712,16 +711,6 @@ one; call them with `chain="solana"`.
 The <!-- br:models.free -->8<!-- /br:models.free --> free models are listed under
 [Try It Free](#try-it-free-no-balance-required). Pin them by full model id, or
 use `routing_profile="free"`.
-
-### Testnet Models (Base Sepolia)
-Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agents: `GET https://blockrun.ai/api/v1/models`). Prices are not copied here, so this page never goes stale on a reprice.
-
-| Model |
-| ------- |
-| `openai/gpt-oss-20b` |
-| `openai/gpt-oss-120b` |
-
-*Testnet models use flat pricing (no token counting) for simplicity.*
 
 ### Verifying Models End-to-End
 
@@ -1612,45 +1601,22 @@ for model in models:
     print(f"{model['id']}: ${model['inputPrice']}/M input, ${model['outputPrice']}/M output")
 ```
 
-## Testnet Usage
+## Testnet (retired)
 
-For development and testing without real USDC, use the testnet:
-
-```python
-from blockrun_llm import testnet_client
-
-# Create testnet client (uses Base Sepolia)
-client = testnet_client()  # Uses BLOCKRUN_WALLET_KEY
-
-# Chat with testnet model
-response = client.chat("openai/gpt-oss-20b", "Hello!")
-print(response)
-
-# Check testnet USDC balance
-balance = client.get_balance()
-print(f"Testnet USDC: ${balance:.4f}")
-```
-
-### Testnet Setup
-
-1. Get testnet ETH from [Alchemy Base Sepolia Faucet](https://www.alchemy.com/faucets/base-sepolia)
-2. Get testnet USDC from [Circle USDC Faucet](https://faucet.circle.com/)
-3. Set your wallet key: `export BLOCKRUN_WALLET_KEY=0x...`
-
-### Available Testnet Models
-
-- `openai/gpt-oss-20b` (flat price per request)
-- `openai/gpt-oss-120b` (flat price per request)
-
-### Manual Testnet Configuration
+BlockRun's testnet (`testnet.blockrun.ai`, Base Sepolia) was retired on
+2026-10-02. `testnet_client()` and `async_testnet_client()` are still
+importable but raise `RetiredEndpointError`, as does any client pointed at
+`https://testnet.blockrun.ai/api`. Use the mainnet client instead:
 
 ```python
 from blockrun_llm import LLMClient
 
-# Or configure manually
-client = LLMClient(api_url="https://testnet.blockrun.ai/api")
-response = client.chat("openai/gpt-oss-20b", "Hello!")
+client = LLMClient()  # was: testnet_client()
 ```
+
+To develop without spending USDC, use the free models under
+[Try It Free](#try-it-free-no-balance-required): they settle $0, so an
+unfunded wallet works.
 
 ## Billing & Cost Tracking
 

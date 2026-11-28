@@ -54,8 +54,9 @@ blockrun_llm/
 
 - Base Mainnet (primary) — USDC
 - Arc (Circle, chain 5042) — USDC, via `api_url="https://arc.blockrun.ai/api"`; same `LLMClient` and key
-- Base Sepolia (testnet) — Testnet USDC
 - Solana Mainnet — USDC SPL
+
+The Base Sepolia testnet (testnet.blockrun.ai) was retired on 2026-10-02. `testnet_client()` / `async_testnet_client()` stay importable but raise `RetiredEndpointError`, and `validate_api_url` refuses that host.
 
 The EVM domain signed follows the 402's `network` through `EVM_NETWORKS` in `blockrun_llm/x402.py`; a 402's `extra` is never trusted for it, an unknown network and a non-USDC `asset` are refused.
 

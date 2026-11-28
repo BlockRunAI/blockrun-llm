@@ -22,6 +22,45 @@ if TYPE_CHECKING:
 # Localhost domains that are allowed to use HTTP
 LOCALHOST_DOMAINS = {"localhost", "127.0.0.1"}
 
+# BlockRun's Base Sepolia testnet gateway. Retired on 2026-10-02: the service
+# was shut down and the hostname no longer resolves, so a client pointed at it
+# is refused up front instead of failing later with a DNS error.
+RETIRED_TESTNET_HOST = "testnet.blockrun.ai"
+
+
+def testnet_retired_message(subject: str) -> str:
+    """The error text for anything that would reach the retired testnet.
+
+    ``subject`` names what the caller tried (a helper or a URL), so the message
+    says which line to change; the rest names the mainnet replacement.
+    """
+    return (
+        f"{subject} BlockRun's testnet (testnet.blockrun.ai, Base Sepolia, chain "
+        "84532) was retired on 2026-10-02 and no longer serves requests. Use the "
+        "mainnet client instead: `from blockrun_llm import LLMClient; client = "
+        "LLMClient()` (or `AsyncLLMClient()`), which pays USDC on Base at "
+        "https://blockrun.ai/api. To develop without spending USDC, call a free "
+        'model, e.g. `client.smart_chat(prompt, routing_profile="free")`: it '
+        "settles $0, so an unfunded wallet works."
+    )
+
+
+def reject_retired_testnet_url(url: str) -> None:
+    """Raise ``RetiredEndpointError`` if ``url`` points at the retired testnet.
+
+    Raises:
+        RetiredEndpointError: If the URL's host is ``testnet.blockrun.ai``.
+    """
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return
+    if host == RETIRED_TESTNET_HOST:
+        from .types import RetiredEndpointError
+
+        raise RetiredEndpointError(testnet_retired_message(f"{url} is retired."))
+
+
 # Known LLM providers (for optional validation)
 KNOWN_PROVIDERS = {
     "openai",
@@ -533,6 +572,8 @@ def validate_api_url(url: str) -> None:
 
     Raises:
         ValueError: If the URL is invalid or insecure
+        RetiredEndpointError: If the URL points at the retired testnet
+            (testnet.blockrun.ai, retired 2026-10-02)
 
     Example:
         >>> validate_api_url("https://blockrun.ai/api")
@@ -548,6 +589,10 @@ def validate_api_url(url: str) -> None:
 
     if not parsed.netloc:
         raise ValueError("API URL must include domain")
+
+    # Before the HTTPS check, so an http:// testnet URL gets the retirement
+    # message rather than a scheme complaint.
+    reject_retired_testnet_url(url)
 
     # Require HTTPS for non-localhost URLs
     is_localhost = parsed.netloc.split(":")[0] in LOCALHOST_DOMAINS

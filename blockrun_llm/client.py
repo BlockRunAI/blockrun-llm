@@ -106,6 +106,7 @@ from .validation import (
     is_payment_replay,
     resolve_spend_limit,
     sanitize_error_response,
+    testnet_retired_message,
     validate_api_url,
     validate_eth_address,
     validate_max_tokens,
@@ -700,7 +701,7 @@ def _exact_chat_payment(
         recipient=details["recipient"],
         amount=details["amount"],
         scheme=details.get("scheme"),
-        network=details.get("network", "eip155:84532" if client.is_testnet() else "eip155:8453"),
+        network=details.get("network", "eip155:8453"),
         resource_url=validate_resource_url(
             resource.get("url", f"{client.api_url}/v1/chat/completions"), client.api_url
         ),
@@ -747,15 +748,15 @@ def _booked_cost(
 
 def _detect_network(api_url: str) -> str:
     """Map an API URL to the canonical network label used in billing
-    records. Returns ``base-mainnet`` / ``base-sepolia`` / ``solana-mainnet``
-    / ``unknown``.
+    records. Returns ``base-mainnet`` / ``solana-mainnet`` / ``unknown``.
+
+    Records written before 1.24.2 can also carry ``base-sepolia``, from the
+    testnet that was retired on 2026-10-02; no client can reach it now.
     """
     if not api_url:
         return "unknown"
     if "sol.blockrun" in api_url:
         return "solana-mainnet"
-    if "testnet" in api_url:
-        return "base-sepolia"
     if "blockrun.ai" in api_url:
         return "base-mainnet"
     return "unknown"
@@ -776,23 +777,19 @@ class LLMClient:
     Security: Your private key is used ONLY for local EIP-712 signing.
     The key NEVER leaves your machine - only signatures are transmitted.
 
-    Networks:
+    Network:
         - Mainnet: https://blockrun.ai/api (Base, Chain ID 8453)
-        - Testnet: https://testnet.blockrun.ai/api (Base Sepolia, Chain ID 84532)
 
-    Testnet Usage:
-        For development and testing without real USDC:
-
-        client = LLMClient(api_url="https://testnet.blockrun.ai/api")
-
-        # Or use the testnet convenience method
-        from blockrun_llm import testnet_client
-        client = testnet_client()
-
-        Note: Testnet has limited models (openai/gpt-oss-20b, openai/gpt-oss-120b)
+    BlockRun's testnet (testnet.blockrun.ai, Base Sepolia) was retired on
+    2026-10-02. To develop without spending USDC, call a free model (for
+    example ``smart_chat(prompt, routing_profile="free")``): it settles $0,
+    so an unfunded wallet works.
     """
 
     DEFAULT_API_URL = "https://blockrun.ai/api"
+    # Deprecated: the testnet was retired on 2026-10-02. Kept so attribute
+    # access does not break on upgrade; constructing a client with it raises
+    # RetiredEndpointError.
     TESTNET_API_URL = "https://testnet.blockrun.ai/api"
     DEFAULT_MAX_TOKENS = 1024
 
@@ -2149,7 +2146,7 @@ class LLMClient:
             recipient=details["recipient"],
             amount=details["amount"],
             scheme=details.get("scheme"),
-            network=details.get("network", "eip155:84532" if self.is_testnet() else "eip155:8453"),
+            network=details.get("network", "eip155:8453"),
             resource_url=validate_resource_url(resource.get("url", url), self.api_url),
             resource_description=resource.get("description", "BlockRun AI API call"),
             max_timeout_seconds=details.get("maxTimeoutSeconds", 300),
@@ -2307,7 +2304,7 @@ class LLMClient:
             recipient=details["recipient"],
             amount=details["amount"],
             scheme=details.get("scheme"),
-            network=details.get("network", "eip155:84532" if self.is_testnet() else "eip155:8453"),
+            network=details.get("network", "eip155:8453"),
             resource_url=validate_resource_url(resource.get("url", url), self.api_url),
             resource_description=resource.get("description", "BlockRun AI API call"),
             max_timeout_seconds=details.get("maxTimeoutSeconds", 300),
@@ -3016,8 +3013,12 @@ class LLMClient:
         return self.account.address
 
     def is_testnet(self) -> bool:
-        """Check if client is configured for testnet."""
-        return "testnet.blockrun.ai" in self.api_url
+        """Deprecated: always ``False``.
+
+        BlockRun's testnet was retired on 2026-10-02 and a client can no longer
+        be constructed against it. Kept so existing callers do not break.
+        """
+        return False
 
     def _billing_meta(self) -> dict[str, str | None]:
         """Return billing metadata (wallet / network / client_kind) for the
@@ -3072,11 +3073,7 @@ class LLMClient:
         if self.api_key:
             raise wallet_only("get_balance")
         """
-        Get USDC balance on Base network.
-
-        Automatically detects mainnet vs testnet based on API URL:
-        - Mainnet: Base (Chain ID 8453)
-        - Testnet: Base Sepolia (Chain ID 84532)
+        Get USDC balance on Base mainnet (Chain ID 8453).
 
         Returns:
             float: USDC balance (6 decimal places normalized)
@@ -3085,12 +3082,9 @@ class LLMClient:
             balance = client.get_balance()
             print(f"Balance: ${balance:.2f} USDC")
         """
-        # USDC contracts
-        # Mainnet: Base
-        # Testnet: Base Sepolia
-        # Contract + public RPCs from the shared chain table (x402.EVM_NETWORKS),
-        # which the upto scheme's allowance reads use too.
-        net = EVM_NETWORKS["eip155:84532" if self.is_testnet() else "eip155:8453"]
+        # USDC contract + public RPCs from the shared chain table
+        # (x402.EVM_NETWORKS), which the upto scheme's allowance reads use too.
+        net = EVM_NETWORKS["eip155:8453"]
         usdc_contract = net["usdc"]
         rpcs = list(net["rpcs"])
 
@@ -3141,13 +3135,12 @@ class AsyncLLMClient:
     Usage:
         async with AsyncLLMClient() as client:
             response = await client.chat("gpt-5.2", "Hello!")
-
-        # For testnet:
-        async with AsyncLLMClient(api_url="https://testnet.blockrun.ai/api") as client:
-            response = await client.chat("openai/gpt-oss-20b", "Hello!")
     """
 
     DEFAULT_API_URL = "https://blockrun.ai/api"
+    # Deprecated: the testnet was retired on 2026-10-02. Kept so attribute
+    # access does not break on upgrade; constructing a client with it raises
+    # RetiredEndpointError.
     TESTNET_API_URL = "https://testnet.blockrun.ai/api"
     DEFAULT_MAX_TOKENS = 1024
 
@@ -4154,7 +4147,7 @@ class AsyncLLMClient:
             recipient=details["recipient"],
             amount=details["amount"],
             scheme=details.get("scheme"),
-            network=details.get("network", "eip155:84532" if self.is_testnet() else "eip155:8453"),
+            network=details.get("network", "eip155:8453"),
             resource_url=validate_resource_url(resource.get("url", url), self.api_url),
             resource_description=resource.get("description", "BlockRun AI API call"),
             max_timeout_seconds=details.get("maxTimeoutSeconds", 300),
@@ -4294,7 +4287,7 @@ class AsyncLLMClient:
             recipient=details["recipient"],
             amount=details["amount"],
             scheme=details.get("scheme"),
-            network=details.get("network", "eip155:84532" if self.is_testnet() else "eip155:8453"),
+            network=details.get("network", "eip155:8453"),
             resource_url=validate_resource_url(resource.get("url", url), self.api_url),
             resource_description=resource.get("description", "BlockRun AI API call"),
             max_timeout_seconds=details.get("maxTimeoutSeconds", 300),
@@ -4734,8 +4727,12 @@ class AsyncLLMClient:
         return self.account.address
 
     def is_testnet(self) -> bool:
-        """Check if client is configured for testnet."""
-        return "testnet.blockrun.ai" in self.api_url
+        """Deprecated: always ``False``.
+
+        BlockRun's testnet was retired on 2026-10-02 and a client can no longer
+        be constructed against it. Kept so existing callers do not break.
+        """
+        return False
 
     def _billing_meta(self) -> dict[str, str | None]:
         """Billing metadata for cost-log entries."""
@@ -4783,11 +4780,7 @@ class AsyncLLMClient:
         if self.api_key:
             raise wallet_only("get_balance")
         """
-        Get USDC balance on Base network.
-
-        Automatically detects mainnet vs testnet based on API URL:
-        - Mainnet: Base (Chain ID 8453)
-        - Testnet: Base Sepolia (Chain ID 84532)
+        Get USDC balance on Base mainnet (Chain ID 8453).
 
         Returns:
             float: USDC balance (6 decimal places normalized)
@@ -4796,12 +4789,9 @@ class AsyncLLMClient:
             balance = await client.get_balance()
             print(f"Balance: ${balance:.2f} USDC")
         """
-        # USDC contracts
-        # Mainnet: Base
-        # Testnet: Base Sepolia
-        # Contract + public RPCs from the shared chain table (x402.EVM_NETWORKS),
-        # which the upto scheme's allowance reads use too.
-        net = EVM_NETWORKS["eip155:84532" if self.is_testnet() else "eip155:8453"]
+        # USDC contract + public RPCs from the shared chain table
+        # (x402.EVM_NETWORKS), which the upto scheme's allowance reads use too.
+        net = EVM_NETWORKS["eip155:8453"]
         usdc_contract = net["usdc"]
         rpcs = list(net["rpcs"])
 
@@ -4846,68 +4836,47 @@ class AsyncLLMClient:
 
 
 # =============================================================================
-# Testnet Convenience Functions
+# Retired testnet helpers
 # =============================================================================
 
 
-def testnet_client(private_key: str | None = None, **kwargs) -> LLMClient:
+def testnet_client(private_key: str | None = None, **kwargs: Any) -> LLMClient:
+    """RETIRED — BlockRun's testnet was shut down on 2026-10-02.
+
+    testnet.blockrun.ai (Base Sepolia) no longer serves requests. Use the
+    mainnet client instead::
+
+        from blockrun_llm import LLMClient
+
+        client = LLMClient()  # USDC on Base, https://blockrun.ai/api
+
+    To develop without spending USDC, call a free model, e.g.
+    ``client.smart_chat(prompt, routing_profile="free")``: it settles $0, so an
+    unfunded wallet works.
+
+    Kept as a raising stub rather than deleted so upgrading does not break
+    imports; calling it fails immediately instead of with a DNS error.
+
+    :raises RetiredEndpointError: always.
     """
-    Create a testnet LLM client for development and testing.
+    raise RetiredEndpointError(testnet_retired_message("testnet_client() is retired."))
 
-    This is a convenience function that creates an LLMClient configured
-    for the BlockRun testnet (Base Sepolia).
 
-    Args:
-        private_key: Base Sepolia wallet private key (or set BLOCKRUN_WALLET_KEY env var)
-        **kwargs: Additional arguments passed to LLMClient
+def async_testnet_client(private_key: str | None = None, **kwargs: Any) -> AsyncLLMClient:
+    """RETIRED — BlockRun's testnet was shut down on 2026-10-02.
 
-    Returns:
-        LLMClient configured for testnet
+    testnet.blockrun.ai (Base Sepolia) no longer serves requests. Use the
+    mainnet client instead::
 
-    Example:
-        from blockrun_llm import testnet_client
+        from blockrun_llm import AsyncLLMClient
 
-        client = testnet_client()  # Uses BLOCKRUN_WALLET_KEY
-        response = client.chat("openai/gpt-oss-20b", "Hello!")
+        async with AsyncLLMClient() as client:  # USDC on Base
+            response = await client.chat("nvidia/nemotron-3.5-lightning", "Hello!")
 
-    Testnet Setup:
-        1. Get testnet ETH from https://www.alchemy.com/faucets/base-sepolia
-        2. Get testnet USDC from https://faucet.circle.com/
-        3. Use your wallet with testnet funds
+    Kept as a raising stub rather than deleted so upgrading does not break
+    imports. It is a plain function, not a coroutine, so it raises at the call
+    whether or not the result would have been awaited.
 
-    Available Testnet Models:
-        - openai/gpt-oss-20b
-        - openai/gpt-oss-120b
+    :raises RetiredEndpointError: always.
     """
-    return LLMClient(
-        private_key=private_key,
-        api_url=LLMClient.TESTNET_API_URL,
-        **kwargs,
-    )
-
-
-async def async_testnet_client(private_key: str | None = None, **kwargs) -> AsyncLLMClient:
-    """
-    Create an async testnet LLM client for development and testing.
-
-    This is a convenience function that creates an AsyncLLMClient configured
-    for the BlockRun testnet (Base Sepolia).
-
-    Args:
-        private_key: Base Sepolia wallet private key (or set BLOCKRUN_WALLET_KEY env var)
-        **kwargs: Additional arguments passed to AsyncLLMClient
-
-    Returns:
-        AsyncLLMClient configured for testnet
-
-    Example:
-        from blockrun_llm import async_testnet_client
-
-        async with async_testnet_client() as client:
-            response = await client.chat("openai/gpt-oss-20b", "Hello!")
-    """
-    return AsyncLLMClient(
-        private_key=private_key,
-        api_url=AsyncLLMClient.TESTNET_API_URL,
-        **kwargs,
-    )
+    raise RetiredEndpointError(testnet_retired_message("async_testnet_client() is retired."))
