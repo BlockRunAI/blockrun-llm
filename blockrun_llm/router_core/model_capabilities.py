@@ -8,7 +8,7 @@ Keeping a small built-in snapshot makes the core safe and useful when a
 product catalog is temporarily unavailable, without importing product code.
 
 GENERATED upstream by ``scripts/sync-model-capabilities.mjs`` from the public
-catalog (GET https://blockrun.ai/api/v1/models) on 2026-11-08; ``supports_tools``
+catalog (GET https://blockrun.ai/api/v1/models) on 2026-11-27; ``supports_tools``
 comes from a live function-calling probe. Re-sync from ``model-capabilities.ts``
 rather than editing by hand — a hand edit is lost on the next sync.
 """
@@ -29,6 +29,12 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_vision": True,
         },
         "anthropic/claude-fable-5.1": {
+            "context_window": 1_000_000,
+            "max_output_tokens": 128_000,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
+        "anthropic/claude-fable-5.2": {
             "context_window": 1_000_000,
             "max_output_tokens": 128_000,
             "supports_tools": True,
@@ -101,13 +107,6 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "max_output_tokens": 128_000,
             "supports_tools": True,
             "supports_vision": True,
-        },
-        # supportsTools: not probed — fails closed
-        "cohere/north-mini-code": {
-            "context_window": 256_000,
-            "max_output_tokens": 16_384,
-            "supports_tools": False,
-            "supports_vision": False,
         },
         # override: The 2026-11-08 catalog began tagging deepseek/deepseek-chat "vision" (it was text-
         # only through 2026-10-20), and DeepSeek still ships image input as a separate experimental id
@@ -193,12 +192,6 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": True,
         },
-        "google/gemini-3.5-flash": {
-            "context_window": 1_048_576,
-            "max_output_tokens": 65_536,
-            "supports_tools": True,
-            "supports_vision": True,
-        },
         "google/gemini-3.5-flash-lite": {
             "context_window": 1_048_576,
             "max_output_tokens": 65_536,
@@ -217,11 +210,28 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": True,
         },
-        # supportsTools: not probed — fails closed
         "google/gemini-4-argon": {
             "context_window": 1_048_576,
             "max_output_tokens": 65_536,
-            "supports_tools": False,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
+        "google/gemini-4-carbon": {
+            "context_window": 1_048_576,
+            "max_output_tokens": 65_536,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
+        "google/gemini-4-hydrogen": {
+            "context_window": 1_048_576,
+            "max_output_tokens": 65_536,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
+        "google/gemini-4-neon": {
+            "context_window": 1_048_576,
+            "max_output_tokens": 65_536,
+            "supports_tools": True,
             "supports_vision": True,
         },
         "minimax/minimax-m2.7": {
@@ -243,19 +253,10 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": False,
             "supports_vision": True,
         },
-        # absent from the 2026-11-08 listing but still routed — previous entry retained; probe before
-        # removing
-        "moonshot/kimi-k3": {
-            "context_window": 1_048_576,
-            "max_output_tokens": 65_536,
-            "supports_tools": True,
-            "supports_vision": True,
-        },
-        # supportsTools: not probed — fails closed
         "moonshot/kimi-k3.1-pro": {
             "context_window": 1_048_576,
             "max_output_tokens": 65_536,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": True,
         },
         # supportsTools: not probed — fails closed
@@ -298,11 +299,10 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": False,
             "supports_vision": False,
         },
-        # supportsTools: not probed — fails closed
         "nvidia/nemotron-3.5-bolt": {
             "context_window": 131_072,
             "max_output_tokens": 16_384,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": True,
         },
         # supportsTools: not probed — fails closed
@@ -426,7 +426,7 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
         "openai/gpt-5.6-luna-pro": {
             "context_window": 1_050_000,
             "max_output_tokens": 128_000,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": True,
         },
         "openai/gpt-5.6-sol": {
@@ -477,26 +477,20 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": True,
         },
-        "openai/o1": {
-            "context_window": 200_000,
-            "max_output_tokens": 100_000,
+        "openai/gpt-6.2-astra": {
+            "context_window": 1_050_000,
+            "max_output_tokens": 128_000,
             "supports_tools": True,
-            "supports_vision": False,
+            "supports_vision": True,
+        },
+        "openai/gpt-6.2-sol": {
+            "context_window": 1_050_000,
+            "max_output_tokens": 128_000,
+            "supports_tools": True,
+            "supports_vision": True,
         },
         "openai/o3": {
             "context_window": 200_000,
-            "max_output_tokens": 100_000,
-            "supports_tools": True,
-            "supports_vision": False,
-        },
-        "openai/o3-mini": {
-            "context_window": 128_000,
-            "max_output_tokens": 100_000,
-            "supports_tools": True,
-            "supports_vision": False,
-        },
-        "openai/o4-mini": {
-            "context_window": 128_000,
             "max_output_tokens": 100_000,
             "supports_tools": True,
             "supports_vision": False,
@@ -508,11 +502,10 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": False,
             "supports_vision": False,
         },
-        # supportsTools: not probed — fails closed
         "poolside/laguna-xs-2.1": {
             "context_window": 131_072,
             "max_output_tokens": 16_384,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": False,
         },
         "qwen/qwen3.7-flash": {

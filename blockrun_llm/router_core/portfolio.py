@@ -681,6 +681,42 @@ def classify_task(prompt: str, system_prompt: str | None, options: RouterOptions
     )
 
 
+# Every "gemini-3.6-flash" value below is CARRIED from Gemini 3.5 Flash, not
+# measured on 3.6. The calibrations that set them (RouterBench GPQA/MGSM and
+# BFCL 2026-07-26/28, the Terminal-Bench and tau2 trajectories of 2026-07-28)
+# ran on 3.5. Google has answered the 3.5 name with 3.6 Flash since
+# ~2026-10-10, and on 2026-11-24 the gateways began redirecting 3.5 to 3.6, so
+# the router has in practice been routing 3.6 on these values since October;
+# the key now names the model that answers. The comments that cite "Gemini
+# 3.5 Flash" results describe those runs. Re-measure before treating any of
+# these as 3.6 evidence.
+#
+# Likewise every "gemini-3.5-flash-lite" value (extraction zh, extraction,
+# chat) is CARRIED from Gemini 2.5 Flash, which Google retired on 2026-12-01
+# and the gateways redirect to 3.5 Flash-Lite. It is a successor, not a
+# sibling claiming a flagship's evidence (see the affinity() docstring), but
+# the values were measured on 2.5 and still need a 3.5 Flash-Lite run.
+#
+# Likewise every "gpt-5.6-luna" value (and its place in the evidence pools and
+# the web-research order) is CARRIED from GPT-5 Mini, which OpenAI shuts down
+# on 2026-12-11 and the gateways redirect to GPT-5.6 Luna. The Terminal-Bench
+# and tau2 trajectories (2026-07-28) and the BrowseComp sessions behind them
+# ran on gpt-5-mini, a reasoning model; luna runs without reasoning, so these
+# are a placeholder, not luna evidence. Re-measure luna on those suites — or
+# move the bands to a measured model — before relying on them.
+#
+# 2026-11-27 generation refresh. Some values here are hand-set priors, not
+# measurements: the reasoning, code_edit, vision, long_context, extraction and
+# extraction-zh bands and the glm entry in code_agent carry no calibration
+# run. Where such a prior named a model the chains no longer use, it moves to
+# the same family's successor, unchanged: claude-sonnet-4.6 ->
+# claude-sonnet-5.5, glm-5.2 -> glm-5.3, and grok-4.5's reasoning prior ->
+# grok-4.7. These are CARRIED, not measured. Measured values stay with the
+# model that was measured (grok-4.5 in parallel, reasoning_mcq and
+# reasoning_math; claude-opus-4.8 in the BFCL parallel band and the trajectory
+# bands; claude-sonnet-5 throughout), and the evidence pools keep reaching
+# those models.
+
 _AFFINITY_BASE = 0.68
 
 
@@ -718,8 +754,8 @@ def affinity(
                 base,
                 match(["claude-sonnet-5"], 1),
                 match(["gpt-5.3-codex"], 0.87),
-                match(["gpt-5-mini"], 0.78),
-                match(["gemini-3.5-flash"], 0.76),
+                match(["gpt-5.6-luna"], 0.78),
+                match(["gemini-3.6-flash"], 0.76),
             )
         # Seven valid full agent + official Terminal-Bench trajectories
         # (2026-07-28) gave GPT-5 Mini 4/7 resolved tasks versus 1/7 for the
@@ -731,10 +767,10 @@ def affinity(
             base,
             match(["gpt-5.3-codex"], 1),
             match(["claude-sonnet-5"], 0.98),
-            match(["gpt-5-mini"], 0.96),
-            match(["gemini-3.5-flash"], 0.92),
-            match(["kimi-k3"], 0.9),
-            match(["deepseek-v4-pro", "glm-5.2"], 0.88),
+            match(["gpt-5.6-luna"], 0.96),
+            match(["gemini-3.6-flash"], 0.92),
+            match(["kimi-k3.1-pro"], 0.9),
+            match(["deepseek-v4-pro", "glm-5.3"], 0.88),
         )
 
     if task == "tool_agent":
@@ -746,8 +782,8 @@ def affinity(
                 base,
                 match(["claude-sonnet-5"], 1),
                 match(["gpt-5.3-codex"], 0.87),
-                match(["gpt-5-mini"], 0.78),
-                match(["gemini-3.5-flash"], 0.76),
+                match(["gpt-5.6-luna"], 0.78),
+                match(["gemini-3.6-flash"], 0.76),
             )
         if terminal_tool_signal and not terminal_safety_sensitive:
             # Seven official Terminal-Bench calibration trajectories favoured
@@ -755,10 +791,10 @@ def affinity(
             # close fallbacks, but let actual request cost break the tie.
             return max(
                 base,
-                match(["gpt-5-mini"], 1),
+                match(["gpt-5.6-luna"], 1),
                 match(["gpt-5.3-codex"], 0.98),
                 match(["claude-sonnet-5"], 0.9),
-                match(["gemini-3.5-flash"], 0.89),
+                match(["gemini-3.6-flash"], 0.89),
             )
         if terminal_tool_signal and terminal_safety_sensitive:
             # Two complete agent observations on the public Terminal-Bench
@@ -779,16 +815,16 @@ def affinity(
                 return max(
                     base,
                     match(["claude-sonnet-5"], 1),
-                    match(["gpt-5-mini"], 0.88),
-                    match(["gemini-3.5-flash"], 0.84),
+                    match(["gpt-5.6-luna"], 0.88),
+                    match(["gemini-3.6-flash"], 0.84),
                     match(["claude-opus-5"], 0.8),
                     match(["claude-opus-4.8"], 0.78),
                 )
             return max(
                 base,
                 match(["claude-sonnet-5"], 1),
-                match(["gpt-5-mini"], 0.88),
-                match(["gemini-3.5-flash"], 0.86),
+                match(["gpt-5.6-luna"], 0.88),
+                match(["gemini-3.6-flash"], 0.86),
                 match(["claude-opus-5"], 0.84),
                 match(["claude-opus-4.8"], 0.82),
             )
@@ -805,11 +841,11 @@ def affinity(
             if agent_risk == "standard":
                 return max(
                     base,
-                    match(["gpt-5-mini"], 1),
+                    match(["gpt-5.6-luna"], 1),
                     match(["claude-sonnet-5"], 0.88),
-                    match(["gemini-3.5-flash"], 0.82),
+                    match(["gemini-3.6-flash"], 0.82),
                     match(["gpt-5.3-codex"], 0.81),
-                    match(["kimi-k3"], 0.78),
+                    match(["kimi-k3.1-pro"], 0.78),
                     match(["deepseek-v4-pro"], 0.76),
                 )
             if agent_risk == "policy_exception":
@@ -818,13 +854,13 @@ def affinity(
                     match(["gpt-4.1"], 1),
                     match(["claude-sonnet-5"], 0.9),
                     match(["deepseek-v4-pro"], 0.82),
-                    match(["gpt-5-mini"], 0.8),
+                    match(["gpt-5.6-luna"], 0.8),
                     match(["gpt-4o-mini"], 0.76),
                 )
             if agent_risk == "policy_exception_simple":
                 return max(
                     base,
-                    match(["gpt-5-mini"], 1),
+                    match(["gpt-5.6-luna"], 1),
                     match(["gpt-4.1"], 0.86),
                     match(["deepseek-v4-pro"], 0.82),
                     match(["gpt-4o-mini"], 0.8),
@@ -833,10 +869,10 @@ def affinity(
                 base,
                 match(["deepseek-v4-pro"], 1),
                 match(["claude-sonnet-5"], 0.88),
-                match(["gemini-3.5-flash"], 0.82),
+                match(["gemini-3.6-flash"], 0.82),
                 match(["gpt-5.3-codex"], 0.81),
-                match(["kimi-k3"], 0.78),
-                match(["gpt-5-mini"], 0.76),
+                match(["kimi-k3.1-pro"], 0.78),
+                match(["gpt-5.6-luna"], 0.76),
             )
         # Standard airline workflows stay on GPT-5 Mini: six full-session
         # development trajectories gave it the same 5/6 success as Sonnet at
@@ -847,24 +883,24 @@ def affinity(
                 return max(
                     base,
                     match(["claude-sonnet-5"], 1),
-                    match(["gpt-5-mini"], 0.78),
-                    match(["gemini-3.5-flash"], 0.76),
+                    match(["gpt-5.6-luna"], 0.78),
+                    match(["gemini-3.6-flash"], 0.76),
                     match(["deepseek-v4-pro"], 0.74),
                 )
             return max(
                 base,
-                match(["gpt-5-mini"], 1),
+                match(["gpt-5.6-luna"], 1),
                 match(["claude-sonnet-5"], 0.9),
-                match(["gemini-3.5-flash"], 0.8),
+                match(["gemini-3.6-flash"], 0.8),
                 match(["deepseek-v4-pro"], 0.76),
             )
         return max(
             base,
             match(["claude-sonnet-5"], 1),
-            match(["gemini-3.5-flash"], 0.88),
+            match(["gemini-3.6-flash"], 0.88),
             match(["gpt-5.3-codex"], 0.87),
-            match(["gpt-5-mini"], 0.84),
-            match(["kimi-k3"], 0.85),
+            match(["gpt-5.6-luna"], 0.84),
+            match(["kimi-k3.1-pro"], 0.85),
             match(["deepseek-v4-pro"], 0.82),
         )
 
@@ -882,26 +918,26 @@ def affinity(
                 )
             return max(
                 base,
-                match(["gpt-5-mini"], 1),
+                match(["gpt-5.6-luna"], 1),
                 match(["gpt-5.3-codex"], 0.98),
                 match(["claude-sonnet-5"], 0.92),
-                match(["gemini-3.5-flash"], 0.88),
+                match(["gemini-3.6-flash"], 0.88),
             )
         if agent_domain == "web_research":
             if deep_web_research:
                 return max(
                     base,
                     match(["claude-sonnet-5"], 1),
-                    match(["gpt-5-mini"], 0.88),
-                    match(["gemini-3.5-flash"], 0.84),
+                    match(["gpt-5.6-luna"], 0.88),
+                    match(["gemini-3.6-flash"], 0.84),
                     match(["claude-opus-5"], 0.8),
                     match(["claude-opus-4.8"], 0.78),
                 )
             return max(
                 base,
                 match(["claude-sonnet-5"], 1),
-                match(["gpt-5-mini"], 0.88),
-                match(["gemini-3.5-flash"], 0.86),
+                match(["gpt-5.6-luna"], 0.88),
+                match(["gemini-3.6-flash"], 0.86),
                 match(["claude-opus-5"], 0.84),
                 match(["claude-opus-4.8"], 0.82),
             )
@@ -912,13 +948,13 @@ def affinity(
                     match(["gpt-4.1"], 1),
                     match(["claude-sonnet-5"], 0.9),
                     match(["deepseek-v4-pro"], 0.82),
-                    match(["gpt-5-mini"], 0.8),
+                    match(["gpt-5.6-luna"], 0.8),
                     match(["gpt-4o-mini"], 0.76),
                 )
             if agent_risk == "policy_exception_simple":
                 return max(
                     base,
-                    match(["gpt-5-mini"], 1),
+                    match(["gpt-5.6-luna"], 1),
                     match(["gpt-4.1"], 0.86),
                     match(["deepseek-v4-pro"], 0.82),
                     match(["gpt-4o-mini"], 0.8),
@@ -928,23 +964,23 @@ def affinity(
                 match(["deepseek-v4-pro"], 1),
                 match(["claude-sonnet-5"], 0.88),
                 match(["claude-opus-4.8"], 0.84),
-                match(["gpt-5-mini"], 0.78),
-                match(["gemini-3.5-flash"], 0.76),
+                match(["gpt-5.6-luna"], 0.78),
+                match(["gemini-3.6-flash"], 0.76),
             )
         if agent_domain == "airline":
             if agent_risk == "complex_high":
                 return max(
                     base,
                     match(["claude-sonnet-5"], 1),
-                    match(["gpt-5-mini"], 0.78),
+                    match(["gpt-5.6-luna"], 0.78),
                     match(["claude-opus-4.8"], 0.76),
-                    match(["gemini-3.5-flash"], 0.74),
+                    match(["gemini-3.6-flash"], 0.74),
                 )
             return max(
                 base,
-                match(["gpt-5-mini"], 1),
+                match(["gpt-5.6-luna"], 1),
                 match(["claude-sonnet-5"], 0.9),
-                match(["gemini-3.5-flash"], 0.8),
+                match(["gemini-3.6-flash"], 0.8),
             )
         # RouterBench calibration, 2026-07-26: Opus 4.8 produced complete
         # multi-call payloads on 2/3 multilingual BFCL parallel cases. Gemini
@@ -955,7 +991,7 @@ def affinity(
             match(["claude-opus-4.8"], 1),
             match(["claude-sonnet-5"], 0.84),
             match(["grok-4.5"], 0.82),
-            match(["gemini-3.5-flash"], 0.8),
+            match(["gemini-3.6-flash"], 0.8),
             match(["deepseek-v4-pro"], 0.78),
         )
 
@@ -963,18 +999,18 @@ def affinity(
         return max(
             base,
             match(["gpt-5.3-codex"], 1),
-            match(["claude-sonnet-4.6"], 0.94),
-            match(["glm-5.2"], 0.9),
+            match(["claude-sonnet-5.5"], 0.94),
+            match(["glm-5.3"], 0.9),
             match(["deepseek-v4-pro"], 0.86),
         )
 
     if task == "reasoning":
         return max(
             base,
-            match(["claude-sonnet-5", "claude-sonnet-4.6"], 0.98),
+            match(["claude-sonnet-5", "claude-sonnet-5.5"], 0.98),
             match(["deepseek-v4-pro"], 0.95),
-            match(["grok-4.5"], 0.94),
-            match(["gemini-3.1-pro", "gemini-3.5-flash"], 0.92),
+            match(["grok-4.7"], 0.94),
+            match(["gemini-3.1-pro", "gemini-3.6-flash"], 0.92),
         )
 
     if task == "reasoning_mcq":
@@ -986,7 +1022,7 @@ def affinity(
         return max(
             base,
             match(["gemini-3-flash-preview"], 1),
-            match(["gemini-3.5-flash"], 0.91),
+            match(["gemini-3.6-flash"], 0.91),
             match(["grok-4.5"], 0.9),
             match(["claude-sonnet-5"], 0.88),
             match(["deepseek-v4-pro"], 0.84),
@@ -996,18 +1032,33 @@ def affinity(
         # Same calibration, five multilingual MGSM tasks: Gemini 3.5 Flash was
         # 5/5 with the lowest cost and latency; four current flagships were 4/5
         # and Kimi K2.7 was 3/5.
+        #
+        # Kimi K3.1 Pro, paired against Kimi K3 (2026-11-23): all 50 rows of the
+        # pinned RouterBench MGSM slice (5 per language x 10 languages), the text
+        # adapter's `Answer: <number>` contract and deterministic grader, 512
+        # output tokens, temperature 0, same rows and settings for both. K3
+        # 44/50, K3.1 Pro 41/50; discordant pairs 5 K3-only vs 2 K3.1-only (not
+        # significant). Every K3-only win was K3.1 Pro hitting the 512-token
+        # cap; the non-truncated errors were the same two rows for both.
+        # Rerunning the 10 truncated rows at 2048 tokens gave 8/10 each (46/50
+        # each overall), so the gap is verbosity at the calibration budget, not
+        # arithmetic. K3.1 Pro was also slower (p95 10.4s vs 4.7s). It moves
+        # from K3's carried 0.9 to 0.88: below the models the 4/5 calibration
+        # put at 0.9, by less than the raw 41/44 ratio because the difference is
+        # within noise.
         return max(
             base,
-            match(["gemini-3.5-flash"], 1),
+            match(["gemini-3.6-flash"], 1),
             match(["grok-4.5"], 0.93),
-            match(["claude-sonnet-5", "deepseek-v4-pro", "kimi-k3"], 0.9),
+            match(["claude-sonnet-5", "deepseek-v4-pro"], 0.9),
+            match(["kimi-k3.1-pro"], 0.88),
         )
 
     if task == "vision":
         return max(
             base,
             match(["gemini-3.1-pro"], 0.96),
-            match(["qwen3.7-max", "claude-sonnet-4.6", "kimi-k3", "grok-4.3"], 0.9),
+            match(["qwen3.7-max", "claude-sonnet-5.5", "kimi-k3.1-pro", "grok-4.3"], 0.9),
         )
 
     if task == "long_context":
@@ -1019,8 +1070,8 @@ def affinity(
         return max(
             base,
             match(["gemini-3.1-pro"], 1),
-            match(["qwen3.7-max", "glm-5.2"], 0.89),
-            match(["gemini-3.5-flash"], 0.88),
+            match(["qwen3.7-max", "glm-5.3"], 0.89),
+            match(["gemini-3.6-flash"], 0.88),
             match(["deepseek-v4-pro"], 0.85),
         )
 
@@ -1030,23 +1081,32 @@ def affinity(
         # Kimi candidate in a distinct affinity band. This is deliberately a
         # candidate-pool decision (rather than a brittle post-hoc override): it
         # still falls back normally if that model is unavailable or ineligible.
-        # Kimi K3 costs ~5x its retired sibling K2.7, so the band must be wider
-        # than the auto affinity_floor_gap (0.10) or price alone re-selects a
-        # non-native model for Mandarin input; 0.12 keeps K3 alone in the
-        # primary band for zh and leaves every other language untouched.
+        # The Kimi flagship costs several times the cheap extraction models, so
+        # the band must be wider than the auto affinity_floor_gap (0.10) or
+        # price alone re-selects a non-native model for Mandarin input; 0.12
+        # keeps Kimi alone in the primary band for zh and leaves every other
+        # language untouched.
+        #
+        # Only one "kimi-k3.1-pro" value in affinity() is measured on K3.1 Pro:
+        # reasoning_math (paired K3 vs K3.1 Pro on 50 MGSM rows, 2026-11-23).
+        # Every other value (code_agent, retail standard/high, tool_agent,
+        # vision, extraction zh, extraction, chat) is still carried over from
+        # the Kimi flagship it replaced (K3, whose values were in turn carried
+        # from K2.7). K3.1 Pro's other evidence is the 2026-11-23 live probe:
+        # 3/3 completions, 0 errors, a well-formed tool call.
         kimi_extraction_affinity = 1.0 if language == "zh" else 0.9
         other_extraction_affinity = 0.88 if language == "zh" else 0.9
         return max(
             base,
             match(
-                ["gemini-3.5-flash", "gemini-2.5-flash", "gpt-4o-mini"],
+                ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gpt-4o-mini"],
                 other_extraction_affinity,
             ),
-            match(["claude-sonnet-5", "claude-sonnet-4.6"], other_extraction_affinity),
-            match(["kimi-k3"], kimi_extraction_affinity),
+            match(["claude-sonnet-5", "claude-sonnet-5.5"], other_extraction_affinity),
+            match(["kimi-k3.1-pro"], kimi_extraction_affinity),
         )
 
-    return max(base, match(["gemini-3.5-flash", "gemini-2.5-flash", "kimi-k3"], 0.86))
+    return max(base, match(["gemini-3.6-flash", "gemini-3.5-flash-lite", "kimi-k3.1-pro"], 0.86))
 
 
 def evidence_candidates(task: TaskType) -> list[str]:
@@ -1055,21 +1115,21 @@ def evidence_candidates(task: TaskType) -> list[str]:
         return [
             "openai/gpt-5.3-codex",
             "anthropic/claude-sonnet-5",
-            "openai/gpt-5-mini",
-            "google/gemini-3.5-flash",
-            "moonshot/kimi-k3",
+            "openai/gpt-5.6-luna",
+            "google/gemini-3.6-flash",
+            "moonshot/kimi-k3.1-pro",
             "deepseek/deepseek-v4-pro",
         ]
     if task == "tool_agent":
         return [
             "anthropic/claude-sonnet-5",
             "anthropic/claude-opus-5",
-            "openai/gpt-5-mini",
+            "openai/gpt-5.6-luna",
             "openai/gpt-4.1",
             "openai/gpt-4o-mini",
-            "google/gemini-3.5-flash",
+            "google/gemini-3.6-flash",
             "openai/gpt-5.3-codex",
-            "moonshot/kimi-k3",
+            "moonshot/kimi-k3.1-pro",
             "deepseek/deepseek-v4-pro",
         ]
     if task == "tool_agent_parallel":
@@ -1077,11 +1137,11 @@ def evidence_candidates(task: TaskType) -> list[str]:
             "anthropic/claude-opus-5",
             "anthropic/claude-opus-4.8",
             "anthropic/claude-sonnet-5",
-            "openai/gpt-5-mini",
+            "openai/gpt-5.6-luna",
             "openai/gpt-4.1",
             "openai/gpt-4o-mini",
             "xai/grok-4.5",
-            "google/gemini-3.5-flash",
+            "google/gemini-3.6-flash",
             "deepseek/deepseek-v4-pro",
         ]
     if task == "long_context":
@@ -1089,28 +1149,28 @@ def evidence_candidates(task: TaskType) -> list[str]:
             "google/gemini-3.1-pro",
             "deepseek/deepseek-v4-pro",
             "qwen/qwen3.7-max",
-            "zai/glm-5.2",
-            "google/gemini-3.5-flash",
+            "zai/glm-5.3",
+            "google/gemini-3.6-flash",
         ]
     if task == "reasoning_mcq":
         return [
             "google/gemini-3-flash-preview",
-            "google/gemini-3.5-flash",
+            "google/gemini-3.6-flash",
             "xai/grok-4.5",
             "anthropic/claude-sonnet-5",
             "deepseek/deepseek-v4-pro",
         ]
     if task == "extraction":
-        # Kimi K3 is no longer on the auto MEDIUM chain (K2.7 was); the
+        # The Kimi flagship is not on the auto MEDIUM chain (K2.7 was); the
         # language-native extraction band in affinity() needs it in the pool.
-        return ["moonshot/kimi-k3", "google/gemini-3.5-flash", "anthropic/claude-sonnet-5"]
+        return ["moonshot/kimi-k3.1-pro", "google/gemini-3.6-flash", "anthropic/claude-sonnet-5"]
     if task == "reasoning_math":
         return [
-            "google/gemini-3.5-flash",
+            "google/gemini-3.6-flash",
             "xai/grok-4.5",
             "anthropic/claude-sonnet-5",
             "deepseek/deepseek-v4-pro",
-            "moonshot/kimi-k3",
+            "moonshot/kimi-k3.1-pro",
         ]
     return []
 
@@ -1123,17 +1183,34 @@ def evidence_candidates(task: TaskType) -> list[str]:
 #: full agent evaluation earns a task-specific affinity above the neutral 0.68
 #: floor. ``is_eligible`` still applies every host capability override, context
 #: limit, vision constraint, and unavailable-model guard before they are used.
+#:
+#: 2026-11-27 refresh: gpt-6-sol, gpt-6.1-sol and gpt-6-astra give way to
+#: GPT-6.2 Sol and Astra, which replace them at the same or a lower price.
+#: Gemini 4 Carbon returned its own next tool call on a two-round tool history
+#: (2026-11-11); Gemini 4 Argon, Hydrogen and Neon, the GPT-6.2 pair and GPT-5.6
+#: Luna Pro each returned a well-formed tool call on the 2026-11-27 probe. Opus 5.5, Sonnet 5.5, Grok 4.7 and GPT-6.2 Sol now
+#: also sit in configured chains; they stay listed so a tier whose chain lacks
+#: them keeps them as a rescue. Claude Fable 5.2 passed too, but only Base
+#: serves it (Solana answers 503 and does not list it), so it is not admitted
+#: to a chain-neutral list; Fable 5.1 stays. The free models that passed
+#: (nemotron-3.5-bolt, laguna-xs-2.1) are not admitted either: outside Premium
+#: this list is walked cheapest-first, which would put a capacity-limited free
+#: tier first in line to rescue a paid tool turn.
 VERIFIED_TOOL_FALLBACKS: tuple[str, ...] = (
     "anthropic/claude-fable-5.1",
     "anthropic/claude-opus-5.5",
     "anthropic/claude-sonnet-5.5",
     "deepseek/deepseek-v4.1-flash",
     "google/gemini-3.8-flash",
+    "google/gemini-4-argon",
+    "google/gemini-4-carbon",
+    "google/gemini-4-hydrogen",
+    "google/gemini-4-neon",
     "openai/gpt-5.1",
-    "openai/gpt-6-astra",
+    "openai/gpt-5.6-luna-pro",
     "openai/gpt-6-luna",
-    "openai/gpt-6-sol",
-    "openai/gpt-6.1-sol",
+    "openai/gpt-6.2-astra",
+    "openai/gpt-6.2-sol",
     "xai/grok-4.6",
     "xai/grok-4.7",
     "xiaomi/mimo-v2.5",
@@ -1252,8 +1329,8 @@ def profile_score(model_id: str, options: RouterOptions, now: datetime) -> _Prof
 
 _WEB_RESEARCH_FALLBACK_ORDER = [
     "anthropic/claude-sonnet-5",
-    "openai/gpt-5-mini",
-    "google/gemini-3.5-flash",
+    "openai/gpt-5.6-luna",
+    "google/gemini-3.6-flash",
     "anthropic/claude-opus-5",
     "anthropic/claude-opus-4.8",
     "openai/gpt-5.3-codex",

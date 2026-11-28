@@ -47,12 +47,12 @@ PORTFOLIO_PRICING = {
     "anthropic/claude-opus-5": _price(5, 25),
     "anthropic/claude-opus-4.8": _price(5, 25),
     "openai/gpt-5.3-codex": _price(1.75, 14),
-    "openai/gpt-5-mini": _price(0.25, 2),
+    "openai/gpt-5.6-luna": _price(0.25, 2),
     "openai/gpt-4.1": _price(2, 8),
-    "google/gemini-3.5-flash": _price(0.5, 3),
+    "google/gemini-3.6-flash": _price(0.5, 3),
     "google/gemini-3-flash-preview": _price(0.5, 3),
     "google/gemini-3.1-pro": _price(2, 12),
-    "moonshot/kimi-k3": _price(3, 15),
+    "moonshot/kimi-k3.1-pro": _price(2, 10),
     "deepseek/deepseek-v4-pro": _price(0.435, 0.87),
     "xai/grok-4.5": _price(2, 10),
     "qwen/qwen3.7-max": _price(1.475, 4.425),
@@ -75,6 +75,12 @@ PORTFOLIO_PRICING = {
     "xai/grok-4.6": _price(2, 10),
     "xai/grok-4.7": _price(2.5, 12),
     "xiaomi/mimo-v2.5": _price(0.5, 2),
+    "google/gemini-4-argon": _price(2, 10),
+    "google/gemini-4-hydrogen": _price(1.5, 7.5),
+    "google/gemini-4-neon": _price(3, 15),
+    "openai/gpt-5.6-luna-pro": _price(0.2, 1.2),
+    "openai/gpt-6.2-astra": _price(8, 40),
+    "openai/gpt-6.2-sol": _price(2, 10),
 }
 
 STRATEGY_PRICING = {
@@ -88,12 +94,12 @@ STRATEGY_PRICING = {
     "deepseek/deepseek-chat": _price(0.14, 0.28),
     "anthropic/claude-sonnet-4.6": _price(3, 15),
     "google/gemini-3.1-pro": _price(1.25, 10),
-    "google/gemini-3.5-flash": _price(0.5, 3),
+    "google/gemini-3.6-flash": _price(0.5, 3),
     "google/gemini-3-flash-preview": _price(0.5, 3),
     "xai/grok-4.5": _price(2, 6),
     "anthropic/claude-sonnet-5": _price(3, 15),
     "deepseek/deepseek-v4-pro": _price(0.435, 0.87),
-    "moonshot/kimi-k3": _price(3, 15),
+    "moonshot/kimi-k3.1-pro": _price(2, 10),
     "xai/grok-4-1-fast-reasoning": _price(0.2, 0.5),
     "nvidia/gpt-oss-120b": _price(0, 0),
     "nvidia/gpt-oss-20b": _price(0, 0),
@@ -175,7 +181,7 @@ class TestPortfolioStrategy:
 
         assert decision["method"] == "portfolio"
         assert decision["task_type"] == "code_agent"
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
         assert decision["model"] in decision["candidates"]
         assert "openai/gpt-5.3-codex" in decision["candidates"]
         assert decision["model"] not in KIMI_MODELS
@@ -187,7 +193,7 @@ class TestPortfolioStrategy:
         assert decision["task_type"] in ("tool_agent", "tool_agent_parallel")
         assert decision["model"] == "anthropic/claude-sonnet-5"
         assert decision["model"] in decision["candidates"]
-        assert "google/gemini-3.5-flash" in decision["candidates"]
+        assert "google/gemini-3.6-flash" in decision["candidates"]
         assert decision["model"] not in KIMI_MODELS
 
     @pytest.mark.parametrize(
@@ -236,7 +242,7 @@ class TestPortfolioStrategy:
 
         assert decision["task_type"] == "tool_agent"
         assert decision["model"] == "anthropic/claude-sonnet-5"
-        assert "google/gemini-3.5-flash" in decision["candidates"]
+        assert "google/gemini-3.6-flash" in decision["candidates"]
 
     def test_keeps_newly_tool_verified_catalog_models_as_fallbacks_without_promoting_them(self):
         decision = _portfolio(
@@ -246,7 +252,7 @@ class TestPortfolioStrategy:
             has_tools=True,
             requires_tools=True,
             tool_count=1,
-            unavailable_models=["openai/gpt-6-astra"],
+            unavailable_models=["openai/gpt-6.2-astra"],
         )
 
         assert decision["task_type"] == "tool_agent"
@@ -256,22 +262,31 @@ class TestPortfolioStrategy:
             "anthropic/claude-opus-5.5",
             "anthropic/claude-sonnet-5.5",
             "google/gemini-3.8-flash",
+            "google/gemini-4-argon",
+            "google/gemini-4-hydrogen",
+            "google/gemini-4-neon",
             "openai/gpt-5.1",
+            "openai/gpt-5.6-luna-pro",
             "openai/gpt-6-luna",
-            "openai/gpt-6-sol",
+            "openai/gpt-6.2-sol",
             "xai/grok-4.6",
             "xai/grok-4.7",
             "xiaomi/mimo-v2.5",
         ):
             assert model in decision["candidates"]
+        assert "openai/gpt-6.2-astra" not in decision["candidates"]
+        # Superseded by the GPT-6.2 pair on 2026-11-27: priced, but no longer listed.
+        assert "openai/gpt-6-sol" not in decision["candidates"]
         assert "openai/gpt-6-astra" not in decision["candidates"]
 
     def test_does_not_add_tool_only_availability_fallbacks_to_an_ordinary_chat_request(self):
         decision = _portfolio("What is the capital of France?", 256)
 
         assert decision["task_type"] == "chat"
-        assert "openai/gpt-6-luna" not in decision["candidates"]
-        assert "anthropic/claude-sonnet-5.5" not in decision["candidates"]
+        # Both sit only in VERIFIED_TOOL_FALLBACKS (gpt-6-luna and sonnet-5.5,
+        # which this test used to name, joined configured chains on 2026-11-27).
+        assert "xiaomi/mimo-v2.5" not in decision["candidates"]
+        assert "google/gemini-4-neon" not in decision["candidates"]
 
     @pytest.mark.parametrize(
         ("routing_profile", "first_new_model"),
@@ -320,8 +335,8 @@ class TestPortfolioStrategy:
         assert "deepWebResearch=true" in decision["reasoning"]
         assert decision["candidates"][:3] == [
             "anthropic/claude-sonnet-5",
-            "openai/gpt-5-mini",
-            "google/gemini-3.5-flash",
+            "openai/gpt-5.6-luna",
+            "google/gemini-3.6-flash",
         ]
         assert "candidates=" in decision["reasoning"]
 
@@ -354,7 +369,7 @@ class TestPortfolioStrategy:
 
         assert decision["task_type"] in ("tool_agent", "tool_agent_parallel")
         assert "agentRisk=high" in decision["reasoning"]
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
 
     def test_promotes_conditional_global_airline_work_to_the_complex_band(self):
         decision = _portfolio(
@@ -393,7 +408,7 @@ class TestPortfolioStrategy:
         decision = _terminal(prompt)
 
         assert decision["task_type"] == "code_agent"
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
         assert "terminalCode=true" in decision["reasoning"]
 
     def test_promotes_a_multi_script_dependency_repair_to_the_strong_band(self):
@@ -502,7 +517,7 @@ class TestPortfolioStrategy:
         decision = _terminal(prompt)
 
         assert decision["task_type"] in ("tool_agent", "tool_agent_parallel", "code_agent")
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
         assert "terminalSafety=false" in decision["reasoning"]
 
     @pytest.mark.parametrize(
@@ -522,7 +537,7 @@ class TestPortfolioStrategy:
         decision = _terminal(prompt)
 
         assert "terminalSafety=true" in decision["reasoning"]
-        assert decision["model"] != "openai/gpt-5-mini"
+        assert decision["model"] != "openai/gpt-5.6-luna"
 
     def test_uses_the_high_risk_model_for_retail_order_tools(self):
         decision = _portfolio(
@@ -542,7 +557,7 @@ class TestPortfolioStrategy:
 
         assert decision["task_type"] in ("tool_agent", "tool_agent_parallel")
         assert decision["model"] == "deepseek/deepseek-v4-pro"
-        assert "openai/gpt-5-mini" in decision["candidates"]
+        assert "openai/gpt-5.6-luna" in decision["candidates"]
 
     def test_uses_the_low_cost_model_for_one_local_retail_operation(self):
         decision = _portfolio(
@@ -561,7 +576,7 @@ class TestPortfolioStrategy:
         )
 
         assert decision["task_type"] == "tool_agent"
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
 
     def test_keeps_global_retail_choices_on_the_high_risk_model(self):
         decision = _portfolio(
@@ -606,7 +621,7 @@ class TestPortfolioStrategy:
             tool_names=RETURN_TOOLS,
         )
 
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
         assert "agentRisk=policy_exception_simple" in decision["reasoning"]
 
     def test_uses_the_policy_specialist_when_a_named_card_refund_covers_two_objects(self):
@@ -659,7 +674,7 @@ class TestPortfolioStrategy:
         )
 
         assert decision["task_type"] in ("tool_agent", "tool_agent_parallel")
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
         assert "anthropic/claude-sonnet-5" in decision["candidates"]
 
     def test_does_not_mistake_airline_cabin_class_for_a_code_agent_task(self):
@@ -678,7 +693,7 @@ class TestPortfolioStrategy:
         )
 
         assert decision["task_type"] != "code_agent"
-        assert decision["model"] == "openai/gpt-5-mini"
+        assert decision["model"] == "openai/gpt-5.6-luna"
         assert "agentRisk=high" in decision["reasoning"]
 
     def test_reserves_the_airline_specialist_for_global_itinerary_optimization(self):
@@ -793,8 +808,8 @@ class TestPortfolioStrategy:
         )
 
         assert decision["task_type"] == "extraction"
-        assert decision["model"] == "moonshot/kimi-k3"
-        assert decision["candidates"][0] == "moonshot/kimi-k3"
+        assert decision["model"] == "moonshot/kimi-k3.1-pro"
+        assert decision["candidates"][0] == "moonshot/kimi-k3.1-pro"
 
     def test_does_not_promote_a_generic_recovery_fallback_without_task_affinity(self):
         decision = _portfolio("Patch this API secret validation error.", 256)
@@ -1010,13 +1025,16 @@ class TestPortfolioSignalHygiene:
         # measured (which gets the neutral 0.5). Both models share the
         # extraction affinity band, so both are scored.
         equal_cost_pricing = {
-            "google/gemini-2.5-flash": _price(1, 1),
+            "google/gemini-3.5-flash-lite": _price(1, 1),
             "openai/gpt-4o-mini": _price(1, 1),
         }
         two_candidate_config = {
             **DEFAULT_ROUTING_CONFIG,
             "tiers": {
-                tier: {"primary": "google/gemini-2.5-flash", "fallback": ["openai/gpt-4o-mini"]}
+                tier: {
+                    "primary": "google/gemini-3.5-flash-lite",
+                    "fallback": ["openai/gpt-4o-mini"],
+                }
                 for tier in DEFAULT_ROUTING_CONFIG["tiers"]
             },
         }
@@ -1034,7 +1052,7 @@ class TestPortfolioSignalHygiene:
                         "latency_ms": 600,
                         "output_tokens_per_second": 250,
                     },
-                    "google/gemini-2.5-flash": {
+                    "google/gemini-3.5-flash-lite": {
                         "measured_at": "not-measured",  # no usable observation: neutral
                         "latency_ms": 0,
                         "output_tokens_per_second": 0,
@@ -1046,7 +1064,7 @@ class TestPortfolioSignalHygiene:
         rows = {row["model"]: row for row in decision.get("candidate_scores") or []}
         assert decision["task_type"] == "extraction"
         assert rows["openai/gpt-4o-mini"]["speed"] == pytest.approx(0.5, abs=0.005)
-        assert rows["google/gemini-2.5-flash"]["speed"] == pytest.approx(0.5, abs=0.005)
+        assert rows["google/gemini-3.5-flash-lite"]["speed"] == pytest.approx(0.5, abs=0.005)
 
 
 class TestPortfolioCodeTaskTierFloor:
@@ -1413,7 +1431,7 @@ class TestPortfolioDefault:
 
         assert decision["task_type"] == "reasoning_math"
         assert decision["tier"] == "REASONING"
-        assert decision["model"] == "google/gemini-3.5-flash"
+        assert decision["model"] == "google/gemini-3.6-flash"
 
     def test_recognizes_math_word_problems_without_question_marks(self):
         decision = route(
@@ -1632,13 +1650,23 @@ class TestGeneratedModelCapabilitySnapshot:
         "model",
         [
             "anthropic/claude-fable-5.1",
+            "anthropic/claude-fable-5.2",
             "anthropic/claude-opus-5.5",
             "anthropic/claude-sonnet-5.5",
             "google/gemini-3.8-flash",
+            "google/gemini-4-argon",
+            "google/gemini-4-carbon",
+            "google/gemini-4-hydrogen",
+            "google/gemini-4-neon",
+            "nvidia/nemotron-3.5-bolt",
             "openai/gpt-5.1",
+            "openai/gpt-5.6-luna-pro",
             "openai/gpt-6-astra",
             "openai/gpt-6-luna",
             "openai/gpt-6-sol",
+            "openai/gpt-6.2-astra",
+            "openai/gpt-6.2-sol",
+            "poolside/laguna-xs-2.1",
             "xai/grok-4.6",
             "xai/grok-4.7",
             "xiaomi/mimo-v2.5",
@@ -1651,6 +1679,14 @@ class TestGeneratedModelCapabilitySnapshot:
         "model", ["deepseek/deepseek-v4-flash-vision-exp", "qwen/qwen3.8-flash"]
     )
     def test_keeps_a_model_out_of_tool_required_routes_after_an_invalid_tool_response(self, model):
+        assert DEFAULT_MODEL_CAPABILITIES[model]["supports_tools"] is False
+
+    # The 2026-11-27 probe could not reach these (the probe wallet ran dry
+    # mid-run, so no request was charged or answered): still no evidence.
+    @pytest.mark.parametrize(
+        "model", ["mistral/mistral-large-4", "qwen/qwen3.8-max", "tencent/hy4-preview"]
+    )
+    def test_keeps_an_unprobed_model_out_of_tool_required_routes(self, model):
         assert DEFAULT_MODEL_CAPABILITIES[model]["supports_tools"] is False
 
 
