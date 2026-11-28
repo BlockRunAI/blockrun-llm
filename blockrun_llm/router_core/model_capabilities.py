@@ -8,7 +8,7 @@ Keeping a small built-in snapshot makes the core safe and useful when a
 product catalog is temporarily unavailable, without importing product code.
 
 GENERATED upstream by ``scripts/sync-model-capabilities.mjs`` from the public
-catalog (GET https://blockrun.ai/api/v1/models) on 2026-11-27; ``supports_tools``
+catalog (GET https://blockrun.ai/api/v1/models) on 2026-11-28; ``supports_tools``
 comes from a live function-calling probe. Re-sync from ``model-capabilities.ts``
 rather than editing by hand — a hand edit is lost on the next sync.
 """
@@ -246,11 +246,10 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": False,
         },
-        # supportsTools: not probed — fails closed
         "mistral/mistral-large-4": {
             "context_window": 524_288,
             "max_output_tokens": 262_144,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": True,
         },
         "moonshot/kimi-k3.1-pro": {
@@ -477,6 +476,12 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": True,
         },
+        "openai/gpt-6.1-terra": {
+            "context_window": 1_050_000,
+            "max_output_tokens": 128_000,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
         "openai/gpt-6.2-astra": {
             "context_window": 1_050_000,
             "max_output_tokens": 128_000,
@@ -495,7 +500,7 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": False,
         },
-        # supportsTools: not probed — fails closed
+        # supportsTools: gateway unavailable at probe time — fails closed
         "poolside/laguna-s-2.1": {
             "context_window": 1_048_576,
             "max_output_tokens": 131_072,
@@ -529,21 +534,19 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
         "qwen/qwen3.8-flash": {
             "context_window": 1_000_000,
             "max_output_tokens": 131_072,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": True,
         },
-        # supportsTools: not probed — fails closed
         "qwen/qwen3.8-max": {
             "context_window": 1_000_000,
             "max_output_tokens": 131_072,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": False,
         },
-        # supportsTools: not probed — fails closed
         "tencent/hy4-preview": {
             "context_window": 1_048_576,
             "max_output_tokens": 64_000,
-            "supports_tools": False,
+            "supports_tools": True,
             "supports_vision": False,
         },
         "xai/grok-4.3": {
