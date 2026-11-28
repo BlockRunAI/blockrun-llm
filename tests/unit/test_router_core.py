@@ -1658,15 +1658,20 @@ class TestGeneratedModelCapabilitySnapshot:
             "google/gemini-4-carbon",
             "google/gemini-4-hydrogen",
             "google/gemini-4-neon",
+            "mistral/mistral-large-4",
             "nvidia/nemotron-3.5-bolt",
             "openai/gpt-5.1",
             "openai/gpt-5.6-luna-pro",
             "openai/gpt-6-astra",
             "openai/gpt-6-luna",
             "openai/gpt-6-sol",
+            "openai/gpt-6.1-terra",
             "openai/gpt-6.2-astra",
             "openai/gpt-6.2-sol",
             "poolside/laguna-xs-2.1",
+            "qwen/qwen3.8-flash",
+            "qwen/qwen3.8-max",
+            "tencent/hy4-preview",
             "xai/grok-4.6",
             "xai/grok-4.7",
             "xiaomi/mimo-v2.5",
@@ -1675,19 +1680,14 @@ class TestGeneratedModelCapabilitySnapshot:
     def test_accepts_a_live_probed_tool_call(self, model):
         assert DEFAULT_MODEL_CAPABILITIES[model]["supports_tools"] is True
 
-    @pytest.mark.parametrize(
-        "model", ["deepseek/deepseek-v4-flash-vision-exp", "qwen/qwen3.8-flash"]
-    )
+    @pytest.mark.parametrize("model", ["deepseek/deepseek-v4-flash-vision-exp"])
     def test_keeps_a_model_out_of_tool_required_routes_after_an_invalid_tool_response(self, model):
         assert DEFAULT_MODEL_CAPABILITIES[model]["supports_tools"] is False
 
-    # The 2026-11-27 probe could not reach these (the probe wallet ran dry
-    # mid-run, so no request was charged or answered): still no evidence.
-    @pytest.mark.parametrize(
-        "model", ["mistral/mistral-large-4", "qwen/qwen3.8-max", "tencent/hy4-preview"]
-    )
-    def test_keeps_an_unprobed_model_out_of_tool_required_routes(self, model):
-        assert DEFAULT_MODEL_CAPABILITIES[model]["supports_tools"] is False
+    # Paid twice on Base (2026-11-28) and answered 500 after payment both
+    # times: no tool evidence, so it fails closed until a probe succeeds.
+    def test_keeps_laguna_s_2_1_out_of_tool_required_routes_while_the_gateway_500s_it(self):
+        assert DEFAULT_MODEL_CAPABILITIES["poolside/laguna-s-2.1"]["supports_tools"] is False
 
 
 # ─── rules.test.ts ───

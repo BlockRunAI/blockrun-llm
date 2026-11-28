@@ -2,7 +2,7 @@
 Provider retirements the gateways answer with a REDIRECT, and the 2026-11-27
 generation refresh.
 
-1:1 port of upstream ``src/retired-models.test.ts`` at ``53fe783``.
+1:1 port of upstream ``src/retired-models.test.ts`` at ``92f77ec``.
 
 A redirect is silent by design: the gateway rewrites the model id before it
 prices or routes, so a retired id left in a chain never errors — the router
