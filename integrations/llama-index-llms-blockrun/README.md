@@ -34,8 +34,8 @@ The key never leaves your machine; it only signs the payment for each call.
 ```python
 from llama_index.llms.blockrun import BlockRun
 
-llm = BlockRun(model="openai/gpt-5.5")  # Base
-llm = BlockRun(model="openai/gpt-5.5", chain="solana")  # Solana
+llm = BlockRun(model="openai/gpt-6.2-sol")  # Base
+llm = BlockRun(model="openai/gpt-6.2-sol", chain="solana")  # Solana
 
 print(llm.wallet_address)
 ```
@@ -46,7 +46,7 @@ print(llm.wallet_address)
 from llama_index.core.llms import ChatMessage
 from llama_index.llms.blockrun import BlockRun
 
-llm = BlockRun(model="anthropic/claude-sonnet-4.6")
+llm = BlockRun(model="anthropic/claude-sonnet-5.5")
 
 print(llm.complete("Paris is the capital of"))
 
@@ -72,7 +72,7 @@ Async works the same way: `achat`, `acomplete`, `astream_chat`, `astream_complet
 ```python
 from llama_index.core import Settings
 
-Settings.llm = BlockRun(model="openai/gpt-5.5")
+Settings.llm = BlockRun(model="openai/gpt-6.2-sol")
 ```
 
 ### Tools and agents
@@ -89,7 +89,7 @@ def multiply(a: float, b: float) -> float:
     return a * b
 
 
-agent = FunctionAgent(tools=[multiply], llm=BlockRun(model="openai/gpt-5.5"))
+agent = FunctionAgent(tools=[multiply], llm=BlockRun(model="openai/gpt-6.2-sol"))
 print(await agent.run("What is 1234 * 4567?"))
 ```
 
@@ -99,7 +99,7 @@ Each call is quoted by the gateway before anything is signed. Cap what a single
 call may cost, and a quote above it is refused before it is paid:
 
 ```python
-llm = BlockRun(model="openai/gpt-5.5", max_cost_per_call=0.05)
+llm = BlockRun(model="openai/gpt-6.2-sol", max_cost_per_call=0.05)
 ```
 
 A refused quote raises `blockrun_llm.SpendLimitError`; an empty wallet raises

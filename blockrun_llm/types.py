@@ -938,7 +938,7 @@ class SmartChatResponse(BaseModel):
     Example:
         result = client.smart_chat("What is 2+2?")
         print(result.response)  # '4'
-        print(result.model)     # 'google/gemini-2.5-flash'
+        print(result.model)     # 'google/gemini-3.6-flash'
         print(f"Saved {result.routing.savings * 100:.0f}%")
     """
 

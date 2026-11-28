@@ -40,6 +40,9 @@ from blockrun_llm.types import APIError, PaymentError
 
 SWEEP_TARGETS: list[str] = [
     # OpenAI
+    "openai/gpt-6.2-sol",
+    "openai/gpt-6-luna",
+    "openai/gpt-5.6-luna",
     "openai/gpt-5.5",
     "openai/gpt-5.4",
     "openai/gpt-5.4-pro",
@@ -49,11 +52,9 @@ SWEEP_TARGETS: list[str] = [
     "openai/gpt-5.3-codex",
     "openai/gpt-5.2",
     "openai/gpt-5.2-pro",
-    "openai/gpt-5-mini",
-    "openai/o1",
-    "openai/o3",
-    "openai/o3-mini",
     # Anthropic
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-sonnet-5.5",
     "anthropic/claude-opus-4.8",
     "anthropic/claude-opus-4.7",
     "anthropic/claude-opus-4.6",
@@ -62,9 +63,10 @@ SWEEP_TARGETS: list[str] = [
     "anthropic/claude-haiku-4.5",
     # Google
     "google/gemini-3.1-pro",
+    "google/gemini-3.8-flash",
+    "google/gemini-3.6-flash",
     "google/gemini-3-flash-preview",
-    "google/gemini-2.5-pro",
-    "google/gemini-2.5-flash",
+    "google/gemini-3.5-flash-lite",
     "google/gemini-3.1-flash-lite",
     "google/gemini-2.5-flash-lite",
     # DeepSeek
@@ -72,6 +74,7 @@ SWEEP_TARGETS: list[str] = [
     "deepseek/deepseek-chat",
     "deepseek/deepseek-reasoner",
     # xAI — resold via OpenRouter credit pool (added 2026-06-04)
+    "xai/grok-4.7",
     "xai/grok-4.3",
     "xai/grok-build-0.1",
     # MiniMax
@@ -105,12 +108,12 @@ SWEEP_TARGETS: list[str] = [
 ]
 
 REASONING_MODELS = {
-    "openai/o1",
-    "openai/o3",
-    "openai/o3-mini",
+    "openai/gpt-6.2-sol",
+    "openai/gpt-6-luna",
     "openai/gpt-5.3-codex",
     "deepseek/deepseek-reasoner",
     "deepseek/deepseek-v4-pro",
+    "xai/grok-4.7",
     "xai/grok-4.3",
     "zai/glm-5.2",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
