@@ -530,13 +530,17 @@ and `client.list_image_models()` return exactly what the gateway is charging.
 
 The GPT-6 generation: Astra is the flagship for long-horizon agentic work and
 computer use, Sol the cost-efficient tier for complex coding (`gpt-6.2-sol` is the
-newest Sol, `gpt-6.1-sol` the one before it), Luna the fast low-cost tier.
+newest Sol, `gpt-6.1-sol` the one before it), Terra (`gpt-6.1-terra`) the cheaper
+tier for coding, computer use and agents at scale, Luna the fast low-cost tier.
+`gpt-6.2-astra` is the newest Astra.
 
 | Model | Context |
 |---|---|
+| `openai/gpt-6.2-astra` | 1.05M |
 | `openai/gpt-6-astra` | 1.05M |
 | `openai/gpt-6.2-sol` | 1.05M |
 | `openai/gpt-6.1-sol` | 1.05M |
+| `openai/gpt-6.1-terra` | 1.05M |
 | `openai/gpt-6-sol` | 1.05M |
 | `openai/gpt-6-luna` | 1.05M |
 
@@ -611,8 +615,10 @@ longer at the same token price.
 
 | Model | Context | Notes |
 |---|---|---|
+| `google/gemini-4-neon` | 1M | Newest Gemini 4 — agentic coding and knowledge work |
 | `google/gemini-4-carbon` | 1M |  |
 | `google/gemini-4-argon` | 1M |  |
+| `google/gemini-4-hydrogen` | 1M | Fast, efficient Gemini 4 for everyday coding and agents |
 | `google/gemini-3.1-pro` | 1M |  |
 | `google/gemini-3.8-flash` | 1M |  |
 | `google/gemini-3.6-flash` | 1M |  |
@@ -687,7 +693,19 @@ only ranks what `/v1/models` lists.
 |---|---|---|
 | `mistral/mistral-large-4` | 512K | Mistral flagship — reasoning, coding, image input |
 | `tencent/hy4-preview` | 1M | Hy4 — 770B open-weight MoE (Apache 2.0) |
-| `poolside/laguna-s-2.1` | 1M | 118B open-weight coding model |
+| `poolside/laguna-s-2.1` | 1M | 118B open-weight coding model. Not for tool calls: the 2026-11-28 tool probe got a 500 after payment, so smart routing never sends it a tool-calling turn. Plain chat works |
+
+### Listed on Solana only
+
+These are in the Solana catalog
+([sol.blockrun.ai](https://sol.blockrun.ai/api/v1/models)) but not the Base
+one; call them with `chain="solana"`.
+
+| Model | Context | Notes |
+|---|---|---|
+| `meta/muse-wonder-1.0` | 1M | Meta's frontier model (preview), image + text input, always reasons |
+| `meta/muse-spark-1.3` | 1M | Meta's current general model, image + text input, always reasons |
+| `reflection/beam-1.0-501b-a23b` | 1M | Open-weight 501B MoE reasoning model for coding and long-horizon agents |
 
 ### Free Tier
 

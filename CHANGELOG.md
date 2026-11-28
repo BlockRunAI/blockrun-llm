@@ -27,6 +27,12 @@ All notable changes to blockrun-llm will be documented in this file.
     verifies the committed file. Run on `92f77ec` it reproduces the committed
     file byte for byte, and on `53fe783` it reproduces the 1.24.0 port.
 
+### Docs
+- README model list matches the 2026-11-28 catalogs: adds GPT-6.2 Astra,
+  GPT-6.1 Terra, Gemini 4 Neon and Hydrogen, and a "Listed on Solana only"
+  table (Meta Muse Wonder 1.0 and Spark 1.3, Reflection Beam 1.0); marks
+  Laguna S 2.1 as not for tool calls.
+
 ## 1.24.0 — 2026-11-27
 
 ### Changed
