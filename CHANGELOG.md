@@ -4,6 +4,24 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.24.1 — 2026-11-27
+
+### Changed
+- **`router_core` re-synced to upstream `@blockrun/router-core` `92f77ec`**
+  (was `53fe783`), a funded re-probe of the models that had no tool-call
+  evidence. No routing decision moves: all 88 cross-language snapshot
+  decisions are unchanged and still match the TypeScript engine.
+  - Mistral Large 4, Qwen 3.8 Max, Qwen 3.8 Flash, Hunyuan 4 Preview and the
+    newly listed GPT-6.1 Terra returned a well-formed tool call, so the
+    capability snapshot marks them tool-capable. None of them is in a chain
+    or the tool-call rescue list; they serve a tool-required turn only when a
+    caller pins them or a host's evidence pool reaches them.
+  - `poolside/laguna-s-2.1` answered 500 after payment on both probe runs, so
+    it stays out of tool-required routes. Plain chat to it is unchanged.
+  - The capability snapshot is synced to the 2026-11-28 catalog (93 text
+    models), and model performance profiles are refreshed from upstream
+    (five new profiles).
+
 ## 1.24.0 — 2026-11-27
 
 ### Changed
