@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.24.3 — 2026-12-01
+
 ### Fixed
 - **`max_cost_per_call` caps what is signed, on every paid path.** A 402 can
   carry its requirements in the body next to a `price` field, and the
