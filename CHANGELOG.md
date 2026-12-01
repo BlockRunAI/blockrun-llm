@@ -4,6 +4,23 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+- **`max_cost_per_call` caps what is signed, on every paid path.** A 402 can
+  carry its requirements in the body next to a `price` field, and the
+  signature reads only the accept's `amount`. The sync raw POST and GET paths
+  (`search`, `exa*`, `pm*`, `decisions`, `defillama`, `modal`, …) compared the
+  limit to `price` whenever one was present, so a body quoting $0.001 over an
+  accept for $10 passed a $1 limit and signed $10. They now cap on the larger
+  of the two, and book the signed amount in `get_spending()`.
+- **`AsyncLLMClient` raw POST and GET paths enforce `max_cost_per_call`.**
+  They checked no limit at all. (The async client keeps no session total, as
+  before.)
+- **An unreadable 402 amount is refused, not read as $0.** The chat path
+  turned an `amount` it could not parse into $0, which passed any limit, and
+  then signed the raw value. It now raises `PaymentError` before signing.
+
+Reported in an outside threat model (source review).
+
 ## 1.24.2 — 2026-11-28
 
 ### Removed

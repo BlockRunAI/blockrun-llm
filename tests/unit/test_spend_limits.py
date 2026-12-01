@@ -10,6 +10,8 @@ ever sent**. Signing alone moves no money — the gateway submitting the signed
 authorization does — so a refusal before the send costs the caller nothing.
 """
 
+from __future__ import annotations
+
 import httpx
 import pytest
 
@@ -201,3 +203,163 @@ class TestLimitResolution:
             resolve_spend_limit(0, "BLOCKRUN_MAX_COST_PER_CALL")
         with pytest.raises(ValueError, match="positive"):
             resolve_spend_limit(-1.0, "BLOCKRUN_MAX_COST_PER_CALL")
+
+
+# ---------------------------------------------------------------------------
+# The limit caps what is SIGNED, on every paid path
+# ---------------------------------------------------------------------------
+#
+# A 402 can carry its requirements in the body (`x402`) next to a `price`. The
+# signature reads only the accept's `amount`; `price` is never signed. The raw
+# POST and GET paths compared the limit to `price` when one was present, so a
+# body quoting $0.001 over an accept for $10 passed a $1 limit and signed $10
+# (reported in an outside threat model, source review). The async raw and GET
+# paths compared nothing at all.
+
+
+def _body_402(price_usd: str | None, amount_micro: str = "1000000") -> httpx.Response:
+    """A 402 whose requirements ride in the body, as the gateway's x402 body does."""
+    import base64
+    import json
+
+    required = json.loads(base64.b64decode(build_payment_required_response(amount=amount_micro)))
+    body: dict = {"x402": required["x402Version"], **required}
+    if price_usd is not None:
+        body["price"] = {"amount": price_usd, "currency": "USD"}
+    return httpx.Response(402, json=body)
+
+
+def _raw_handler(signed: list, price_usd: str | None, amount_micro: str = "1000000"):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "PAYMENT-SIGNATURE" in request.headers:
+            signed.append(request)
+            return httpx.Response(200, json={"data": []})
+        return _body_402(price_usd, amount_micro)
+
+    return handler
+
+
+@pytest.fixture
+def no_disk_cache(monkeypatch):
+    monkeypatch.setattr("blockrun_llm.cache.get_cached", lambda *a, **k: None)
+    monkeypatch.setattr("blockrun_llm.cache.save_to_cache", lambda *a, **k: None)
+
+
+CALLS = {
+    "raw POST (pm_query)": lambda c: c.pm_query("polymarket/wallet/identities", {"wallets": []}),
+    "GET (pm)": lambda c: c.pm("polymarket/markets"),
+}
+
+
+@pytest.mark.usefixtures("no_disk_cache")
+class TestCapsTheSignedAmount:
+    @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+    def test_low_body_price_does_not_hide_a_large_accept(self, call):
+        signed: list = []
+        client = LLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=0.10)
+        client._client = httpx.Client(transport=httpx.MockTransport(_raw_handler(signed, "0.001")))
+        with pytest.raises(SpendLimitError) as exc:
+            call(client)
+        assert signed == [], "the $1 accept must never be signed under a $0.10 limit"
+        assert exc.value.quoted_usd == pytest.approx(QUOTED_USD)
+
+    @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+    def test_high_body_price_is_still_respected(self, call):
+        """`price` can include what the accept leaves out; the larger one caps."""
+        signed: list = []
+        client = LLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=0.10)
+        client._client = httpx.Client(
+            transport=httpx.MockTransport(_raw_handler(signed, "0.50", amount_micro="50000"))
+        )
+        with pytest.raises(SpendLimitError):
+            call(client)
+        assert signed == []
+
+    @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+    def test_within_limit_pays_and_books_the_signed_amount(self, call):
+        signed: list = []
+        client = LLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=QUOTED_USD)
+        client._client = httpx.Client(transport=httpx.MockTransport(_raw_handler(signed, "0.001")))
+        call(client)
+        assert len(signed) == 1
+        assert client.get_spending()["total_usd"] == pytest.approx(QUOTED_USD)
+
+    @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+    def test_unreadable_amount_is_refused_not_signed(self, call):
+        signed: list = []
+        client = LLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=0.10)
+        client._client = httpx.Client(
+            transport=httpx.MockTransport(_raw_handler(signed, None, amount_micro="1.5e9"))
+        )
+        with pytest.raises(PaymentError):
+            call(client)
+        assert signed == []
+
+    def test_chat_unreadable_amount_is_refused_not_signed(self):
+        """The chat path read an unparsable amount as $0 and passed the limit."""
+        signed: list = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "PAYMENT-SIGNATURE" in request.headers:
+                signed.append(request)
+                return httpx.Response(200, json=build_chat_response())
+            return httpx.Response(
+                402,
+                json={"error": "Payment Required"},
+                headers={"payment-required": build_payment_required_response(amount="1.5e9")},
+            )
+
+        client = LLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=0.10)
+        client._client = httpx.Client(transport=httpx.MockTransport(handler))
+        with pytest.raises(PaymentError):
+            client.chat_completion("a/b", MESSAGES)
+        assert signed == []
+
+
+ASYNC_CALLS = {
+    "async raw POST (pm_query)": lambda c: c.pm_query(
+        "polymarket/wallet/identities", {"wallets": []}
+    ),
+    "async GET (pm)": lambda c: c.pm("polymarket/markets"),
+}
+
+
+@pytest.mark.usefixtures("no_disk_cache")
+class TestAsyncRawAndGetEnforceTheLimit:
+    @pytest.mark.parametrize("price", [None, "0.001"], ids=["no price", "low price"])
+    @pytest.mark.parametrize("call", ASYNC_CALLS.values(), ids=ASYNC_CALLS.keys())
+    def test_refuses_over_limit_without_sending(self, call, price):
+        import asyncio
+
+        from blockrun_llm import AsyncLLMClient
+
+        signed: list = []
+
+        async def go():
+            client = AsyncLLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=0.10)
+            client._client = httpx.AsyncClient(
+                transport=httpx.MockTransport(_raw_handler(signed, price))
+            )
+            return await call(client)
+
+        with pytest.raises(SpendLimitError):
+            asyncio.run(go())
+        assert signed == []
+
+    @pytest.mark.parametrize("call", ASYNC_CALLS.values(), ids=ASYNC_CALLS.keys())
+    def test_allows_within_limit(self, call):
+        import asyncio
+
+        from blockrun_llm import AsyncLLMClient
+
+        signed: list = []
+
+        async def go():
+            client = AsyncLLMClient(private_key=TEST_PRIVATE_KEY, max_cost_per_call=QUOTED_USD)
+            client._client = httpx.AsyncClient(
+                transport=httpx.MockTransport(_raw_handler(signed, None))
+            )
+            return await call(client)
+
+        asyncio.run(go())
+        assert len(signed) == 1
