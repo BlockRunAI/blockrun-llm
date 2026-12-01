@@ -564,6 +564,46 @@ def _read_payment_required(response: httpx.Response) -> tuple[dict[str, Any], di
     return payment_header, price_info
 
 
+def _signed_amount_usd(details: dict[str, Any]) -> float:
+    """USD an exact (EIP-3009) signature over this 402 accept will authorize.
+
+    The accept's ``amount`` (USDC micro-units) is what gets signed and what the
+    gateway can settle. A 402 body's ``price`` is a separate field, so a spend
+    limit checked against ``price`` alone does not bound the signature: a body
+    quoting $0.001 over an accept for $10 passed a $1 limit and signed $10.
+    Every exact path caps on this, or on the larger of this and ``price``.
+
+    Raises:
+        PaymentError: The amount is not a non-negative integer. An amount we
+            cannot read is an amount we cannot cap, so nothing is signed.
+    """
+    raw = details.get("amount", 0)
+    try:
+        micro = int(str(raw))
+    except (TypeError, ValueError):
+        micro = -1
+    if micro < 0:
+        raise PaymentError(
+            f"402 payment requirement has an unreadable amount {raw!r}; nothing was signed."
+        )
+    return micro / 1e6
+
+
+def _quoted_price_usd(price_info: dict[str, Any], payment_required: dict[str, Any]) -> float | None:
+    """The 402 body's ``price.amount`` in USD, or ``None`` when absent or unreadable.
+
+    Also ``None`` when the 402 offers upto: its ``price`` is then the upto
+    ceiling, which an exact signature does not authorize (as in
+    ``_exact_chat_payment``).
+    """
+    if not price_info or offers_upto(payment_required):
+        return None
+    try:
+        return float(price_info.get("amount", 0))
+    except (TypeError, ValueError):
+        return None
+
+
 def _within_spend_limits(client: Any, body: dict[str, Any]) -> Callable[[float], bool]:
     """A predicate: would signing this much pass the client's spend limits?"""
     model = body.get("model") if isinstance(body, dict) else None
@@ -672,10 +712,7 @@ def _exact_chat_payment(
             "gateway refused an upto payment from this wallet in the last "
             f"{UPTO_REJECTION_TTL_SECONDS / 60:.0f} minutes). Nothing was signed."
         )
-    try:
-        signed_usd = int(str(details.get("amount", 0))) / 1e6
-    except ValueError:
-        signed_usd = 0.0
+    signed_usd = _signed_amount_usd(details)
     # A gateway offering upto quotes its `price` at the upto CEILING, which is
     # not what exact signs; book exact on its own amount then.
     cost_usd = (
@@ -711,10 +748,7 @@ def _exact_chat_payment(
         extensions=extensions,
         asset=details.get("asset"),
     )
-    try:
-        amount_micro = int(str(details.get("amount", 0)))
-    except ValueError:
-        amount_micro = 0
+    amount_micro = int(str(details.get("amount", 0)))  # validated by _signed_amount_usd
     return _ChatPayment(_payment_headers(payment_payload), cost_usd, "exact", amount_micro)
 
 
@@ -2130,13 +2164,16 @@ class LLMClient:
 
         details = extract_payment_details(payment_required)
 
-        cost_usd = (
-            float(price_info.get("amount", 0))
-            if price_info
-            else float(details.get("amount", 0)) / 1e6
+        # Cap on what is SIGNED (the accept's amount), not only on the body's
+        # `price`, which the signature does not read. Before signing: a
+        # refused quote is never sent, so nothing settles.
+        cost_usd = _signed_amount_usd(details)
+        quoted_usd = _quoted_price_usd(price_info, payment_required)
+        _enforce_spend_limits(
+            self,
+            max(cost_usd, quoted_usd or 0.0),
+            body.get("model") if isinstance(body, dict) else None,
         )
-        # Before signing: a refused quote is never sent, so nothing settles.
-        _enforce_spend_limits(self, cost_usd, body.get("model") if isinstance(body, dict) else None)
 
         resource = details.get("resource") or {}
         _warn_if_clamped(body, resource.get("description"))
@@ -2289,13 +2326,11 @@ class LLMClient:
 
         details = extract_payment_details(payment_required)
 
-        cost_usd = (
-            float(price_info.get("amount", 0))
-            if price_info
-            else float(details.get("amount", 0)) / 1e6
-        )
-        # Before signing: a refused quote is never sent, so nothing settles.
-        _enforce_spend_limits(self, cost_usd)
+        # Cap on what is SIGNED (see _handle_payment_and_retry_raw). Before
+        # signing: a refused quote is never sent, so nothing settles.
+        cost_usd = _signed_amount_usd(details)
+        quoted_usd = _quoted_price_usd(price_info, payment_required)
+        _enforce_spend_limits(self, max(cost_usd, quoted_usd or 0.0))
 
         resource = details.get("resource") or {}
         extensions = payment_required.get("extensions", {})
@@ -4121,11 +4156,13 @@ class AsyncLLMClient:
     ) -> dict[str, Any]:
         """Handle 402 response asynchronously for raw endpoints."""
         payment_header = response.headers.get("payment-required")
+        price_info: dict[str, Any] = {}
         if not payment_header:
             try:
                 resp_body = response.json()
                 if "x402" in resp_body:
                     payment_header = resp_body
+                price_info = resp_body.get("price", {})
             except Exception:
                 pass
 
@@ -4138,6 +4175,17 @@ class AsyncLLMClient:
             payment_required = payment_header
 
         details = extract_payment_details(payment_required)
+
+        # Cap on what is SIGNED, before signing — the same check as the sync
+        # client. This path had none: max_cost_per_call was never consulted
+        # here. (This client keeps no session total; see __init__.)
+        cost_usd = _signed_amount_usd(details)
+        quoted_usd = _quoted_price_usd(price_info, payment_required)
+        _enforce_spend_limits(
+            self,
+            max(cost_usd, quoted_usd or 0.0),
+            body.get("model") if isinstance(body, dict) else None,
+        )
 
         resource = details.get("resource") or {}
         _warn_if_clamped(body, resource.get("description"))
@@ -4193,7 +4241,7 @@ class AsyncLLMClient:
             )
 
         # Served without settling (X-Settlement-Skipped / X-Payment-Waived): $0.
-        cost_usd = booked_cost_usd(retry_response.headers, float(details.get("amount", 0)) / 1e6)
+        cost_usd = booked_cost_usd(retry_response.headers, cost_usd)
         self._last_call_cost = cost_usd
         self._capture_settlement(retry_response)
 
@@ -4262,11 +4310,13 @@ class AsyncLLMClient:
     ) -> dict[str, Any]:
         """Handle 402 response asynchronously for GET endpoints."""
         payment_header = response.headers.get("payment-required")
+        price_info: dict[str, Any] = {}
         if not payment_header:
             try:
                 resp_body = response.json()
                 if "x402" in resp_body:
                     payment_header = resp_body
+                price_info = resp_body.get("price", {})
             except Exception:
                 pass
 
@@ -4279,6 +4329,13 @@ class AsyncLLMClient:
             payment_required = payment_header
 
         details = extract_payment_details(payment_required)
+
+        # Cap on what is SIGNED, before signing — the same check as the sync
+        # client. This path had none: max_cost_per_call was never consulted
+        # here. (This client keeps no session total; see __init__.)
+        cost_usd = _signed_amount_usd(details)
+        quoted_usd = _quoted_price_usd(price_info, payment_required)
+        _enforce_spend_limits(self, max(cost_usd, quoted_usd or 0.0))
 
         resource = details.get("resource") or {}
         extensions = payment_required.get("extensions", {})
@@ -4331,7 +4388,7 @@ class AsyncLLMClient:
             )
 
         # Served without settling (X-Settlement-Skipped / X-Payment-Waived): $0.
-        cost_usd = booked_cost_usd(retry_response.headers, float(details.get("amount", 0)) / 1e6)
+        cost_usd = booked_cost_usd(retry_response.headers, cost_usd)
         self._last_call_cost = cost_usd
         self._capture_settlement(retry_response)
 
