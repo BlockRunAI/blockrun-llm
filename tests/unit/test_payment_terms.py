@@ -214,3 +214,53 @@ def test_anthropic_transport_refuses_an_over_limit_quote_unsent():
             httpx.Request("POST", "https://blockrun.ai/api/v1/messages", json={})
         )
     assert signed == []
+
+
+# --- review follow-ups -------------------------------------------------------
+
+
+def test_a_nan_limit_is_refused_not_silently_off():
+    from blockrun_llm.validation import resolve_spend_limit
+
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            resolve_spend_limit(bad, "BLOCKRUN_MAX_COST_PER_CALL")
+
+
+def test_a_float_window_is_refused_before_signing():
+    with pytest.raises(ValueError, match="nothing was signed"):
+        _sign(max_timeout_seconds=600.0)
+
+
+def test_video_re_sign_with_different_terms_is_refused_and_keeps_the_job():
+    """A poll-time 402 asking for more, or for another payee, signs nothing,
+    and the error still carries what the caller needs to recover the job."""
+    from blockrun_llm import VideoClient
+    from blockrun_llm.types import APIError
+
+    from .test_payment_replay import Gateway, _install, _job_202
+
+    class Repricing(Gateway):
+        unpaid = 0
+
+        def __call__(self, request):
+            if request.headers.get("PAYMENT-SIGNATURE") is None:
+                self.requests.append(request)
+                self.unpaid += 1
+                amount = "1000000" if self.unpaid == 1 else "5000000"
+                return httpx.Response(
+                    402,
+                    headers={"payment-required": build_payment_required_response(amount=amount)},
+                    json={"error": "Payment Required"},
+                )
+            return super().__call__(request)
+
+    expired = httpx.Response(402, json={"error": "Payment verification failed"})
+    gw = Repricing([_job_202(), expired])
+    client = _install(VideoClient(private_key=TEST_PRIVATE_KEY), gw)
+    with pytest.raises(APIError) as info:
+        client.generate("a wave")
+    assert "different terms" in str(info.value)
+    assert len(gw.signatures) == 2  # the submit and its poll; no re-sign
+    assert info.value.response["id"] == "job_1"
+    assert info.value.response["poll_url"]

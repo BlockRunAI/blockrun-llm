@@ -419,12 +419,15 @@ class VideoClient:
             if resp402.status_code not in (200, 202):
                 self._raise_api_error(resp402, "Submit failed")
             payment_payload = None
+            signed_terms = None
             submit_resp = resp402
         else:
             if resp402.status_code != 402:
                 self._raise_api_error(resp402, "Expected 402 on first POST")
 
             payment_payload = self._sign_from_challenge(resp402, submit_url)
+            # The terms the submit authorized; a mid-poll re-sign must match.
+            signed_terms = self._challenge_terms(resp402)
 
             # Step 2: submit job with payment -> 202 { id, poll_url }
             submit_resp = self._client.post(
@@ -520,7 +523,28 @@ class VideoClient:
                     resigns_left -= 1
                     challenge = self._client.get(poll_url)
                     if challenge.status_code == 402:
-                        payment_payload = self._sign_from_challenge(challenge, poll_url)
+                        # Same amount and payee as the submit, or nothing is
+                        # signed: a poll-time 402 must not reprice the job or
+                        # redirect its payment. A refusal keeps the job's
+                        # recovery fields, since the submit was already sent.
+                        try:
+                            if (
+                                signed_terms is not None
+                                and self._challenge_terms(challenge) != signed_terms
+                            ):
+                                raise PaymentError(
+                                    "The poll's payment challenge asks for different terms "
+                                    "than the submit authorized; nothing was signed."
+                                )
+                            payment_payload = self._sign_from_challenge(challenge, poll_url)
+                        except (PaymentError, ValueError) as exc:
+                            raise APIError(
+                                f"Video poll re-sign refused: {exc} The job is NOT lost: "
+                                "it stays claimable for ~48h at poll_url with a fresh "
+                                "signature from the same wallet.",
+                                402,
+                                {"id": job_id, "poll_url": poll_url},
+                            ) from exc
                         continue
                 # A fresh signature that 402s again: the gateway's reason, not
                 # a guess. It still polls from the wallet that submitted.
@@ -539,6 +563,14 @@ class VideoClient:
             504,
             {"id": job_id, "last_status": last_status, "poll_url": poll_url},
         )
+
+    def _challenge_terms(self, resp402: httpx.Response) -> tuple[str, str] | None:
+        """``(amount, payTo)`` of a 402 challenge, or None if it cannot be read."""
+        try:
+            details = extract_payment_details(self._extract_payment_required(resp402))
+        except Exception:
+            return None
+        return str(details.get("amount")), str(details.get("recipient") or "").lower()
 
     def _sign_from_challenge(self, resp402: httpx.Response, fallback_url: str) -> str:
         """Parse an x402 challenge response and sign a payment payload for it.

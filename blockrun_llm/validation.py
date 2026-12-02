@@ -11,6 +11,7 @@ This module provides validation functions to ensure:
 
 from __future__ import annotations
 
+import math
 import re
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
@@ -932,7 +933,9 @@ def resolve_spend_limit(explicit: float | None, env_var: str) -> float | None:
     """
     if explicit is not None:
         limit = float(explicit)
-        if limit <= 0:
+        # NaN compares False to everything, so a NaN limit would let every
+        # amount through; infinity is no limit dressed as one.
+        if not math.isfinite(limit) or limit <= 0:
             raise ValueError(f"spend limit must be positive; got {explicit!r}")
         return limit
 

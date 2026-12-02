@@ -158,6 +158,9 @@ class AnthropicClient:
                      BLOCKRUN_CHAT_TIMEOUT env). Reasoning models need 200–300s+.
             max_cost_per_call: Refuse to sign a payment over this many USD (also
                 BLOCKRUN_MAX_COST_PER_CALL). Wallet rail only. Default: no limit.
+                The anthropic SDK wraps errors raised by its HTTP transport, so a
+                refusal reaches the caller as ``anthropic.APIConnectionError``
+                whose ``__cause__`` is the SpendLimitError. Nothing is signed.
             **kwargs: Additional keyword arguments passed to anthropic.Anthropic.
 
         Raises:

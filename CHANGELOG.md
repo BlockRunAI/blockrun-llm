@@ -19,7 +19,17 @@ All notable changes to blockrun-llm will be documented in this file.
   402 named. Each now takes `max_cost_per_call` (or `BLOCKRUN_MAX_COST_PER_CALL`)
   and refuses an over-limit quote with `SpendLimitError` before signing. The
   check lives in `create_payment_payload`, which every EVM payment in the SDK
-  goes through; a guard test fails if a signing call omits it.
+  goes through for an exact payment; a guard test fails if a signing call
+  omits it. **If you already set `BLOCKRUN_MAX_COST_PER_CALL` for `LLMClient`,
+  it now caps these clients too**, so media quotes above it are refused. On
+  `AnthropicClient` the refusal arrives as `anthropic.APIConnectionError` with
+  the `SpendLimitError` as its `__cause__` (the anthropic SDK wraps transport
+  errors).
+- **A video poll re-sign must match the submit's amount and payee.** A
+  poll-time 402 asking for different terms is refused, and the error keeps the
+  job id and `poll_url`, since the submit was already paid.
+- **A NaN `max_cost_per_call` is refused** instead of silently disabling the
+  limit (NaN compares false to every amount).
 
 Reported in an outside threat model (source review).
 

@@ -231,7 +231,7 @@ def create_payment_payload(
     # BlockRun asks for 300 (600 for media jobs); an hour is the ceiling.
     if (
         isinstance(max_timeout_seconds, bool)
-        or not isinstance(max_timeout_seconds, (int, float))
+        or not isinstance(max_timeout_seconds, int)
         or not 0 < max_timeout_seconds <= MAX_AUTHORIZATION_SECONDS
     ):
         raise ValueError(
