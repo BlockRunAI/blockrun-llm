@@ -65,6 +65,7 @@ from eth_utils.address import to_checksum_address
 from .x402 import (
     _NETWORK_ALIASES,
     EVM_NETWORKS,
+    MAX_AUTHORIZATION_SECONDS,
     signature_hex,
     with_builder_code_service_code,
 )
@@ -242,6 +243,13 @@ def _validate_upto_option(opt: dict[str, Any], sponsoring: bool) -> UptoOption:
     timeout = opt.get("maxTimeoutSeconds", 300)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
         raise ValueError(f"maxTimeoutSeconds {timeout!r} is not a positive integer")
+    # The permit's deadline is now + maxTimeoutSeconds: the same one-hour
+    # ceiling as an exact authorization (x402.MAX_AUTHORIZATION_SECONDS).
+    if timeout > MAX_AUTHORIZATION_SECONDS:
+        raise ValueError(
+            f"maxTimeoutSeconds {timeout} exceeds {MAX_AUTHORIZATION_SECONDS}: an authorization "
+            "valid that long is refused"
+        )
 
     return UptoOption(
         requirement=dict(opt),

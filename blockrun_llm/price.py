@@ -59,6 +59,7 @@ from .types import (
 )
 from .validation import (
     build_payment_rejected_error,
+    resolve_spend_limit,
     sanitize_error_response,
     validate_api_url,
     validate_private_key,
@@ -92,7 +93,13 @@ class PriceClient:
         api_url: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         require_wallet: bool = True,
+        max_cost_per_call: float | None = None,
     ):
+        # Opt-in per-call ceiling, checked before every signature
+        # (create_payment_payload). Same env var as LLMClient.
+        self._max_cost_per_call = resolve_spend_limit(
+            max_cost_per_call, "BLOCKRUN_MAX_COST_PER_CALL"
+        )
         from .wallet import load_wallet
 
         # Account rail first, and before any wallet variable is read: an API
@@ -298,6 +305,7 @@ class PriceClient:
         extensions = payment_required.get("extensions", {})
 
         payment_payload = create_payment_payload(
+            max_cost_usd=self._max_cost_per_call,
             account=self.account,
             recipient=details["recipient"],
             amount=details["amount"],

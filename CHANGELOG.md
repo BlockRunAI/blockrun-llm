@@ -4,6 +4,25 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+- **An authorization is valid for at most an hour.** `create_payment_payload`
+  made a payment valid until now + the 402's `maxTimeoutSeconds`, with no
+  ceiling, so one altered response could produce a payment that settles months
+  later. Anything over 3600 seconds (`x402.MAX_AUTHORIZATION_SECONDS`), or a
+  value it cannot read, is now refused before signing; the `upto` permit
+  deadline has the same ceiling. BlockRun asks for 300 seconds (600 for media
+  jobs).
+- **`max_cost_per_call` on every client that pays.** The 13 standalone clients
+  (`ImageClient`, `VideoClient`, `MusicClient`, `SpeechClient`, `VoiceClient`,
+  `SearchClient`, `SurfClient`, `PriceClient`, `RpcClient`, `PhoneClient`,
+  `PortraitClient`, `RealFaceClient`, `AnthropicClient`) signed any amount a
+  402 named. Each now takes `max_cost_per_call` (or `BLOCKRUN_MAX_COST_PER_CALL`)
+  and refuses an over-limit quote with `SpendLimitError` before signing. The
+  check lives in `create_payment_payload`, which every EVM payment in the SDK
+  goes through; a guard test fails if a signing call omits it.
+
+Reported in an outside threat model (source review).
+
 ## 1.24.3 — 2026-12-01
 
 ### Fixed
