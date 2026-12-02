@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.24.4 — 2026-12-02
+
 ### Fixed
 - **An authorization is valid for at most an hour.** `create_payment_payload`
   made a payment valid until now + the 402's `maxTimeoutSeconds`, with no
