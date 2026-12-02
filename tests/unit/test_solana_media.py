@@ -452,7 +452,13 @@ def _fresh_sig_handler(n_in_progress: int, poll_sigs: list[str]):
     return handler
 
 
+@pytest.mark.usefixtures("virtual_clock")
 class TestProactiveResign:
+    # Re-signs are spaced at max(MEDIA_RESIGN_FRESH_SECONDS, budget / 8), and a
+    # payment older than MEDIA_RESIGN_FRESH_SECONDS is never sent: with the
+    # window at 0 every poll still carries a payment signed for it, but each
+    # poll waits budget / 8 (0.625s here) for it. The virtual clock keeps that
+    # instant.
     def test_sync_refreshes_signature_every_poll(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import itertools
 

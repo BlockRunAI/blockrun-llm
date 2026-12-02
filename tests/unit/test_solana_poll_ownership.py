@@ -541,24 +541,34 @@ class TestVideo:
         assert len(gw.paid_polls) == 3
         assert client._session_calls == 0
 
-    def test_refused_proof_falls_back_once_to_payment_polls(
+    @pytest.mark.usefixtures("virtual_clock")
+    def test_refused_proof_falls_back_to_spaced_payment_polls(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
+        # This test used to pin "one refused proof, then payment-signature polls
+        # only": a fresh transfer signed for every poll until the job finished.
+        # Payment polls are now spaced at least budget / 8 apart and capped, and
+        # the free proof is retried between them (here it stays refused). A
+        # realistic 900s budget at a 5s interval, on the virtual clock.
         kp = Keypair()
         gw = FakeVideoGateway(str(kp.pubkey()), pending=2, refuse_proofs=True)
         client = _make_client(gw, keypair=kp)
 
         with caplog.at_level(logging.WARNING, logger="blockrun_llm.solana_client"):
             data = client._request_image_with_payment(
-                "/v1/videos/generations", dict(_VIDEO_BODY), **_VIDEO_KW
+                "/v1/videos/generations",
+                dict(_VIDEO_BODY),
+                **{**_VIDEO_KW, "poll_budget_seconds": 900.0, "poll_interval_seconds": 5.0},
             )
 
         assert data["data"][0]["url"] == "https://cdn/v.mp4"
-        # One refused proof, then payment-signature polls only.
-        assert len(gw.proof_polls) == 1
-        assert len(gw.paid_polls) >= 1
+        # Two paid polls (the first still in progress, the second settles),
+        # with refused proofs between them instead of a payment on every poll.
+        assert len(gw.paid_polls) == 2
+        assert len(gw.proof_polls) > 2
         assert all(not has_proof(r) for r in gw.paid_polls)
-        assert any("falling back to payment-signature polling" in m for m in caplog.messages)
+        assert [m for m in caplog.messages if "falling back to payment-signature polling" in m]
+        assert sum("falling back" in m for m in caplog.messages) == 1  # logged once
         assert client._session_calls == 1
 
     def test_a_proof_from_another_wallet_is_refused_then_falls_back(self) -> None:

@@ -164,9 +164,16 @@ seconds>`. No transaction, nothing a facilitator can settle.
   answers 402, the client signs one payment from that challenge and re-sends
   the poll, which settles the clip. A poll budget that runs out costs nothing.
 - **Images and music** were paid at submit, so their polls never sign a payment.
-- If the gateway refuses the proof, the client falls back once, for that job,
-  to signing a payment per poll (logged as a warning on
-  `blockrun_llm.solana_client`).
+- Proofs are dated on the gateway's clock, read from its `Date` header, so a
+  local clock that is minutes off does not get them refused.
+- If the gateway refuses the proof, the job is also polled by payment (logged
+  once as a warning on `blockrun_llm.solana_client`): a payment signed for that
+  poll, at least `budget / 8` apart with the last kept for the budget's final
+  poll, and the free proof retried between them. Every payment a job's polls
+  sign is pinned to the submit's amount and payee, and a job signs at most 8
+  (`MAX_POLL_SIGNATURES_PER_JOB`); a video holds one back for the payment that
+  settles the finished clip. When the SDK stops following a job, the error
+  carries its id, `poll_url` and the exact steps to fetch it by hand.
 
 The account rail (API key) and Base are unchanged: an API key is its own proof,
 and a Base authorization lives for hours.

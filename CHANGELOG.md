@@ -30,6 +30,46 @@ All notable changes to blockrun-llm will be documented in this file.
   job id and `poll_url`, since the submit was already paid.
 - **A NaN `max_cost_per_call` is refused** instead of silently disabling the
   limit (NaN compares false to every amount).
+- **A Solana media job's polls sign at most 8 payments.** When the gateway
+  refused the poll ownership proof, `SolanaLLMClient` / `AsyncSolanaLLMClient`
+  switched the job to payment polling for good and signed a fresh SPL transfer
+  of the submit's challenge every 25 seconds until the deadline, with no count:
+  about 36 for a 900-second video budget, about 12 for a 300-second image or
+  music budget. Each one is a complete transfer the gateway could settle; only
+  its promise to verify, not settle, a pending poll's payment stood in the way.
+  Now (the rule the Go and TS SDKs follow):
+  - every payment signed on a job's polls counts against
+    `MAX_POLL_SIGNATURES_PER_JOB` (8): the fallback payment, the keep-fresh
+    re-signs, the re-signs answering a refused payment poll, and the
+    payment(s) that settle a finished clip. A video holds one back for that
+    last payment, so a finished clip is never left unpaid because the cap was
+    spent; an image or track was paid at submit, has no such payment, and may
+    use all 8 to collect its result;
+  - paid polls are spread over the time left, at least
+    `max(MEDIA_RESIGN_FRESH_SECONDS, budget / 8)` apart, with the last kept for
+    the budget's final poll (deadline minus the poll interval), so a job that
+    finishes just before the deadline is still collected; the free proof is
+    retried between them, and a proof that is answered again ends the paid
+    polling;
+  - every poll payment is pinned to the submit's amount and payee (the
+    fallback and keep-fresh re-signs were not checked before);
+  - proofs are dated on the gateway's clock, read from the `Date` header of the
+    submit and of every answer (`poll_auth.PollClock`; offsets under 60 seconds
+    are ignored, and payment timestamps are never touched), so a local clock
+    that is minutes off no longer pushes a job onto paid polling. A refusal
+    whose `Date` moves the clock re-sends the proof at once;
+  - once the cap is spent the client keeps sending free proofs until the
+    deadline, then fails with the job id, `poll_url` and the exact steps to
+    fetch the job by hand, also in the error's `response` as `job_id` and
+    `resume`: the proof (`poll_auth.poll_resume_steps`), or, when the gateway
+    refused the proof for this job, a payment poll for the submit's exact
+    terms (`poll_auth.payment_poll_resume_steps`);
+  - a paid video poll whose answer is lost in transit may have settled the
+    clip: the error is now tagged as possibly charged, so no fallback buys the
+    job again.
+  A signer that exposes no keypair (polled by payment throughout) gets the same
+  cap and schedule, and no longer sends a payment older than
+  `MEDIA_RESIGN_FRESH_SECONDS`: it waits for the next re-sign instead.
 
 Reported in an outside threat model (source review).
 

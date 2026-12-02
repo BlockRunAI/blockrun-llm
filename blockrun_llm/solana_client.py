@@ -51,11 +51,14 @@ from .client import _SETTLED_ATTR, _enforce_spend_limits, _mark_settled
 from .decisions import build_decisions_body
 from .jobs import absolute_poll_url
 from .poll_auth import (
+    PollClock,
     is_poll_ownership_refusal,
+    payment_poll_resume_steps,
     poll_auth_headers,
     poll_job_id,
     poll_keypair_of,
     poll_kind_for_url,
+    poll_resume_steps,
 )
 from .price import Category, Market, Resolution, Session
 from .realface import _GROUP_ID_RE
@@ -788,6 +791,97 @@ def _assert_same_payment_terms(signed_payload: Any, orig_amount: Any, orig_pay_t
         )
 
 
+# The most payment signatures one media job's polls may sign, counting every
+# kind: the fallback payment signed when the gateway refuses the ownership
+# proof, the keep-fresh re-signs, the re-signs that answer a refused payment
+# poll, and the payment(s) that settle a finished clip. Each is a complete SPL
+# transfer the gateway could submit, and nothing but the gateway's promise to
+# only verify a pending poll's payment stops it being settled; without a count,
+# re-signing every MEDIA_RESIGN_FRESH_SECONDS signed ~36 transfers over a 900s
+# video budget. 8 matches the TS SDK (Go uses 4): proof polling needs 1 (the
+# completion payment) and at most 1 + MEDIA_POLL_MAX_RESIGNS when that payment
+# has to be retried, and a job whose proof stays refused gets 7 paid polls
+# (8 for a job paid at submit) spread across its budget, at least budget / 8
+# apart and the last at its tail, enough to see a finished job without a fresh
+# transfer every 25 seconds.
+MAX_POLL_SIGNATURES_PER_JOB = 8
+
+
+class _PollSignatureBudget:
+    """Counts and schedules the payment signatures one media job's polls sign.
+
+    Accounting: a payment signed while the job's state is unknown (a fallback
+    paid poll, a keep-fresh re-sign, a re-sign answering a refused payment
+    poll) is speculative. A job charged on completion (a video) may sign at most
+    ``cap - 1`` of those: the last signature is held in reserve for the payment
+    that settles a clip a proof poll reported finished (its 402 challenge), so
+    spending every speculative slot can never strand a finished, unpaid clip.
+    Completion payments may use any slot up to ``cap``. A job paid at submit
+    (an image, a track) has no completion payment, so there is nothing to hold
+    back: its delivery polls may use the whole cap. After ``cap`` nothing more
+    is signed for the job.
+
+    Schedule: the speculative slots left are spread evenly over the time left,
+    never closer than ``spacing`` (``max(fresh_seconds, budget / cap)``),
+    except that the last one is always kept for the budget's tail,
+    ``deadline - interval``, so a job finishing just before the deadline is
+    still seen (and, for a video, paid) by a paid poll.
+    """
+
+    def __init__(
+        self,
+        budget_seconds: float,
+        fresh_seconds: float,
+        *,
+        now: float,
+        deadline: float,
+        interval: float,
+        holding_one: bool,
+        completion_reserve: bool,
+    ) -> None:
+        self.cap = MAX_POLL_SIGNATURES_PER_JOB
+        self.speculative_slots = self.cap - 1 if completion_reserve else self.cap
+        self.spacing = max(fresh_seconds, budget_seconds / self.cap)
+        self.final_at = max(now, deadline - interval)
+        self.signed = 0
+        self.next_due = now
+        if holding_one:
+            # Polled by payment from the start: the submit's own signature,
+            # signed just now, covers the first stretch.
+            self._schedule(now)
+        # Polled by proof: no payment is held, so the first fallback paid poll
+        # may go out as soon as a proof is refused.
+
+    def _schedule(self, now: float) -> None:
+        left = self.speculative_slots - self.signed
+        if left <= 0:
+            self.next_due = float("inf")
+            return
+        due = now + max(self.spacing, (self.final_at - now) / left)
+        if now < self.final_at < due:
+            due = self.final_at
+        self.next_due = due
+
+    @property
+    def speculative_spent(self) -> bool:
+        return self.signed >= self.speculative_slots
+
+    def poll_payment_due(self, now: float) -> bool:
+        """A scheduled speculative payment (fallback paid poll, keep-fresh
+        re-sign) may be signed now."""
+        return not self.speculative_spent and now >= self.next_due
+
+    def completion_allowed(self) -> bool:
+        return self.signed < self.cap
+
+    def record_poll_payment(self, now: float) -> None:
+        self.signed += 1
+        self._schedule(now)
+
+    def record_completion_payment(self) -> None:
+        self.signed += 1
+
+
 class SolanaLLMClient:
     """
     BlockRun LLM Client for Solana — pays via Solana USDC x402.
@@ -825,7 +919,11 @@ class SolanaLLMClient:
     # when upstream flips to "completed", and slow/flaky-status models (1080p
     # Seedance) can bounce completed<->in_progress for minutes — long enough that
     # a signature made earlier goes stale (blockhash lifetime ~60-90s) before the
-    # settling poll lands. 25s keeps every signature comfortably fresh.
+    # settling poll lands. 25s keeps every signature comfortably fresh: a payment
+    # older than this is not sent on a poll. Re-signs are spaced at
+    # max(MEDIA_RESIGN_FRESH_SECONDS, budget / MAX_POLL_SIGNATURES_PER_JOB) and
+    # capped per job (see _PollSignatureBudget), so a poll may wait for the next
+    # re-sign rather than sign a fresh transfer every 25s.
     MEDIA_RESIGN_FRESH_SECONDS = 25.0
 
     # Audio jobs (music, speech, sound effects) on the account rail. With a key
@@ -2511,6 +2609,7 @@ class SolanaLLMClient:
             cost_usd=cost_usd,
             orig_amount=orig_amount,
             orig_pay_to=orig_pay_to,
+            submit_headers=submit_resp.headers,
         )
 
     def _poll_media_job(
@@ -2554,6 +2653,7 @@ class SolanaLLMClient:
         orig_amount: Any,
         orig_pay_to: Any,
         book_completion: bool = True,
+        submit_headers: Any = None,
     ) -> dict[str, Any]:
         """Poll an accepted media job (``202 + poll_url``) to completion.
 
@@ -2563,12 +2663,32 @@ class SolanaLLMClient:
         were paid at POST, so their polls never pay. A finished, unpaid video
         answers 402 with the x402 challenge and ``status: "completed"``: ONE
         payment is signed from that challenge and the same GET is re-sent with
-        it, which settles the clip. A poll that refuses the proof as "no such
-        job" falls back, once, to the payment-signature polling below; so does
-        any other 402 (a batch-billed image job).
+        it, which settles the clip. Proofs are dated on the gateway's clock,
+        read from the ``Date`` header of the submit and of every answer
+        (:class:`blockrun_llm.poll_auth.PollClock`); a refusal whose ``Date``
+        moves that clock re-sends the proof at once.
 
-        Account rail, or a wallet whose signer exposes no keypair: the
-        payment-signature polling, unchanged.
+        A poll that refuses the proof as "no such job", or answers it with any
+        other 402 (a batch-billed image job), is also polled the old way: by a
+        payment signed for that poll, at least ``budget / 8`` apart and the last
+        kept for the budget's tail (``deadline - interval``), with the
+        free proof retried between them; a proof that is answered again ends
+        the paid polling.
+
+        Account rail, or a wallet whose signer exposes no keypair: polled by
+        payment throughout, the payment re-signed at the same spacing.
+
+        Every payment the polls sign is pinned to the submit's amount and payee
+        and counted: at most ``MAX_POLL_SIGNATURES_PER_JOB`` per job; a video
+        holds one back for the payment that settles a finished clip, a job paid
+        at submit has no such payment and may use them all (see
+        :class:`_PollSignatureBudget`). Once the job cannot be followed any
+        further, the error carries its id, ``poll_url`` and the exact steps to
+        fetch it by hand: the proof, or, when the gateway refused the proof for
+        this job, a payment poll for the submit's exact terms.
+
+        ``submit_headers`` are the paid submit's response headers: their
+        ``Date`` dates the first proof.
 
         ``book_completion=False`` is for a caller that already booked and logged
         the paid POST (music on the wallet rail): the completed poll is returned
@@ -2607,19 +2727,21 @@ class SolanaLLMClient:
         # a route the gateway knows a <kind> for, with a key that can sign.
         poll_kind = None if account_job else poll_kind_for_url(poll_url)
         poll_keypair = self._poll_keypair if poll_kind is not None else None
-        ownership = poll_keypair is not None
+        proofs = poll_keypair is not None
         poll_job = poll_job_id(poll_url)
         # Payment signatures a finished video may cost under ownership polling:
         # the one that settles it, plus the same re-sign allowance the payment
         # path has for a settle that failed (stale blockhash, a concurrent claim).
+        # The job's signature cap (below) bounds these too.
         completion_payments_left = 1 + max_resigns
         completion_paid = False
         # Set when a completed video's 402 was just signed: the next request is
         # that paid GET, sent at once rather than after the poll interval.
         paid_completion_header: str | None = None
-        # The gateway's Retry-After on a paid completion poll it could not
-        # settle yet (a claim held while an earlier settle's outcome is
-        # resolved): honoured by the next ownership poll instead of the interval.
+        # How long the next poll waits instead of the interval: the gateway's
+        # Retry-After on a paid completion poll it could not settle yet (a claim
+        # held while an earlier settle's outcome is resolved), or, polling by
+        # payment, the wait until the next payment may be signed.
         next_wait: float | None = None
 
         budget = (
@@ -2632,40 +2754,163 @@ class SolanaLLMClient:
             if poll_interval_seconds is not None
             else self.IMAGE_POLL_INTERVAL_SECONDS
         )
-        deadline = _time.monotonic() + budget
+        started = _time.monotonic()
+        deadline = started + budget
         last_status = submit_data.get("status", "queued")
         resigns_left = max_resigns
-        last_resign_at = _time.monotonic()
+        # Every payment this job's polls sign is counted, spaced and capped
+        # (MAX_POLL_SIGNATURES_PER_JOB); a video holds one back for its finished
+        # clip, a job paid at submit has no completion payment to hold one for.
+        signatures = _PollSignatureBudget(
+            budget,
+            self.MEDIA_RESIGN_FRESH_SECONDS,
+            now=started,
+            deadline=deadline,
+            interval=interval,
+            holding_one=not proofs,
+            # A job paid at submit has no completion payment to hold one back for.
+            completion_reserve=not settled_at_submit,
+        )
+        # When the payment on poll_headers was signed (the submit's: just now).
+        payment_signed_at = started
+        # Proofs are dated on the gateway's clock, from the submit's own Date on.
+        clock = PollClock()
+        clock.observe(submit_headers)
+        # Whether the last proof was refused. While it is, the job is also polled
+        # the old way, by a payment signed for that poll, within the cap and its
+        # spacing; the free proof is retried between those, and a proof that is
+        # answered again ends the paid polling.
+        proof_refused = False
+        fallback_logged = False
+        # The next request re-sends the proof at once: the refusal's Date header
+        # moved the clock, so that proof was stale rather than wrong.
+        retry_proof_now = False
+        # The next request re-sends poll_headers: a payment poll was refused and
+        # its payment re-signed (needed only while proofs run between payment
+        # polls; polled by payment throughout, every request sends it).
+        resend_payment_now = False
+        # Whether any poll of this job carried a payment other than the
+        # completion's: such a payment may have settled the clip.
+        payment_poll_sent = False
 
-        def _fall_back_to_payment_polls(reason: str) -> None:
-            nonlocal ownership, last_resign_at
-            ownership = False
-            logger.warning(
-                "%s job %s: %s; falling back to payment-signature polling for this job.",
-                label,
-                job_id,
-                reason,
-            )
-            if payment_required is not None:
-                try:
-                    poll_headers["PAYMENT-SIGNATURE"] = encode_payment_signature_header(
-                        self._sign_payment(_without_quoted_blockhash(payment_required))
+        def _note_proof_refused(reason: str) -> None:
+            nonlocal proof_refused, fallback_logged
+            proof_refused = True
+            if not fallback_logged:
+                fallback_logged = True
+                logger.warning(
+                    "%s job %s: %s; falling back to payment-signature polling for this job "
+                    "(at most %d payments, %.0fs apart; the proof is retried between them).",
+                    label,
+                    job_id,
+                    reason,
+                    signatures.cap - 1,
+                    signatures.spacing,
+                )
+
+        def _sign_poll_payment() -> str | None:
+            """Sign a payment for a poll from the submit's ORIGINAL challenge:
+            same amount and pay_to, only a freshly fetched blockhash (the
+            challenge's quoted one is dropped first: x402 >= 2.17 signs on a
+            quote, and this one is as old as the challenge). Pinned to the
+            submit's terms, and counted against the job's cap. None when the
+            signer failed (an RPC hiccup): best effort, the loop carries on."""
+            try:
+                payload = self._sign_payment(_without_quoted_blockhash(payment_required))
+            except Exception:
+                return None
+            signatures.record_poll_payment(_time.monotonic())
+            if orig_amount is not None:
+                _assert_same_payment_terms(payload, orig_amount, orig_pay_to)
+            return encode_payment_signature_header(payload)
+
+        def _proof_headers() -> dict[str, str]:
+            assert poll_keypair is not None and poll_kind is not None
+            return {
+                "User-Agent": _get_user_agent(),
+                **poll_auth_headers(poll_keypair, poll_kind, poll_job, now_s=clock.now_s()),
+            }
+
+        def _resume_steps() -> str:
+            if account_job or poll_kind is None:
+                return f"To resume job {job_id}: GET {poll_url} with the same credentials."
+            if proof_refused:
+                # The gateway refused the proof for this job (not a clock it
+                # could be corrected for: a refusal whose Date moved the clock
+                # is retried first), so offering it back would not work.
+                return payment_poll_resume_steps(
+                    poll_kind, poll_job, poll_url, orig_amount, orig_pay_to
+                )
+            # The proof was answered, or never tried: it is the free way back.
+            return poll_resume_steps(poll_kind, poll_job, poll_url)
+
+        def _unfinished_error(headline: str) -> APIError:
+            """The job is still claimable but this call stops following it:
+            where its money stands, and how to fetch it by hand."""
+            billing = (
+                (
+                    "Credit was reserved when the job was accepted and is charged only "
+                    "when it completes; the job stays claimable for ~48h — re-poll "
+                    "poll_url with the same API key to fetch the result."
+                )
+                if account_job
+                else (
+                    (
+                        "Payment was settled at submit; the job stays claimable for ~48h — "
+                        "re-poll poll_url with a fresh signature from the same wallet to "
+                        "fetch the result."
                     )
-                    last_resign_at = _time.monotonic()
-                except Exception:
-                    # Same tolerance as the proactive re-sign: keep the submit
-                    # signature, and the payment path's 402 re-sign takes over.
-                    pass
+                    if settled_at_submit
+                    else (
+                        (
+                            "A payment for the finished job was sent and may still settle: "
+                            "re-poll poll_url with the same wallet before submitting again "
+                            "(no new charge if it settled)."
+                        )
+                        if state.completion_sent
+                        else (
+                            "Settlement only happens on completion, so no payment was taken. "
+                            "The job stays claimable for ~48h — re-poll poll_url with a fresh "
+                            "signature from the same wallet to fetch (and settle) the "
+                            "finished result."
+                        )
+                    )
+                )
+            )
+            refused_note = (
+                f" The gateway refused the poll ownership proof; {signatures.signed} of at "
+                f"most {signatures.cap} payments were signed on this job's polls."
+                if proof_refused
+                else ""
+            )
+            resume = "" if account_job else _resume_steps()
+            return APIError(
+                f"{headline} {billing}{refused_note}" + (f" {resume}" if resume else ""),
+                504,
+                {
+                    "id": job_id,
+                    "job_id": poll_job,
+                    "last_status": last_status,
+                    "poll_url": poll_url,
+                    **({"resume": resume} if resume else {}),
+                },
+            )
+
+        def _paid_job_error(why: str) -> PaymentError:
+            """Stop following a job whose money may already have moved."""
+            return PaymentError(
+                f"{why} The payment for the finished job may still settle: re-poll "
+                f"{poll_url} with the same wallet before submitting again. {_resume_steps()}"
+            )
 
         # A completion payment signed just before the deadline is still sent:
         # leaving it unsent would strand a finished clip behind a spent signature.
         while paid_completion_header is not None or _time.monotonic() < deadline:
             sending_paid_completion = paid_completion_header is not None
-            # Whether this request is on the ownership flow (a proof poll, or
-            # the paid completion GET). There, success is a 200: the
-            # completion 402's body already says status "completed", so the
-            # carried-over status alone must never turn an error into a result.
-            ownership_request = ownership or sending_paid_completion
+            # Whether this request carries the ownership proof.
+            proof_request = False
+            # Whether it re-sends a proof the moment the last one was refused.
+            immediate_retry = retry_proof_now
             request_headers: dict[str, str]
             if paid_completion_header is not None:
                 request_headers = {
@@ -2674,55 +2919,86 @@ class SolanaLLMClient:
                 }
                 paid_completion_header = None
                 state.completion_sent = True
-            elif ownership and poll_kind is not None:
-                # A Retry-After never sleeps past the poll budget.
-                _time.sleep(
-                    interval
-                    if next_wait is None
-                    else min(next_wait, max(0.0, deadline - _time.monotonic()))
-                )
-                next_wait = None
-                request_headers = {
-                    "User-Agent": _get_user_agent(),
-                    **poll_auth_headers(poll_keypair, poll_kind, poll_job),
-                }
             else:
-                _time.sleep(interval)
-
-                # Keep the settlement blockhash fresh (poll-based media path only,
-                # gated on max_resigns). Re-sign the ORIGINAL challenge — same
-                # amount/pay_to, only a freshly-fetched blockhash (the challenge's quoted
-                # blockhash is dropped first: x402 >= 2.17 signs on a quote, and this
-                # one is as old as the challenge) — so that whenever
-                # upstream flips to "completed" the signature is
-                # <MEDIA_RESIGN_FRESH_SECONDS old and settlement can't hit a
-                # stale-blockhash transaction_simulation_failed. Only the completed
-                # poll actually settles; in-progress polls ignore the header, so
-                # re-signing here never double-charges.
-                if (
-                    max_resigns > 0
+                if retry_proof_now:
+                    retry_proof_now = False
+                else:
+                    # A Retry-After never sleeps past the poll budget.
+                    _time.sleep(
+                        interval
+                        if next_wait is None
+                        else min(next_wait, max(0.0, deadline - _time.monotonic()))
+                    )
+                    next_wait = None
+                now = _time.monotonic()
+                if resend_payment_now:
+                    resend_payment_now = False
+                    request_headers = poll_headers
+                elif proofs and not (
+                    proof_refused
                     and payment_required is not None
-                    and _time.monotonic() - last_resign_at >= self.MEDIA_RESIGN_FRESH_SECONDS
+                    and signatures.poll_payment_due(now)
                 ):
-                    try:
-                        fresh_payload = self._sign_payment(
-                            _without_quoted_blockhash(payment_required)
-                        )
-                        poll_headers["PAYMENT-SIGNATURE"] = encode_payment_signature_header(
-                            fresh_payload
-                        )
-                        last_resign_at = _time.monotonic()
-                    except Exception:
-                        # Best-effort only: a failed proactive re-sign (RPC hiccup,
-                        # SolanaRpcException, etc.) must never abort the poll loop —
-                        # we simply keep the prior signature (pre-fix behaviour).
-                        pass
-                request_headers = poll_headers
+                    proof_request = True
+                    request_headers = _proof_headers()
+                elif proofs:
+                    # The proof is refused and a paid poll is due: one poll the
+                    # old way, with a payment signed for it, so it is fresh when
+                    # the gateway verifies it (or settles it, if the job is done).
+                    fresh = _sign_poll_payment()
+                    if fresh is None:
+                        proof_request = True
+                        request_headers = _proof_headers()
+                    else:
+                        poll_headers["PAYMENT-SIGNATURE"] = fresh
+                        payment_signed_at = now
+                        request_headers = poll_headers
+                else:
+                    # Polled by payment throughout (no key to sign a proof with).
+                    # Keep the payment fresh by re-signing the ORIGINAL challenge,
+                    # so that whenever upstream flips to "completed" the signature
+                    # is <MEDIA_RESIGN_FRESH_SECONDS old and settlement can't hit
+                    # a stale-blockhash transaction_simulation_failed. Only the
+                    # completed poll settles; in-progress polls only verify. The
+                    # re-signs are spaced (budget / cap) and capped, and a payment
+                    # older than MEDIA_RESIGN_FRESH_SECONDS is not sent: the poll
+                    # waits for the next re-sign instead (the last re-sign is kept
+                    # for the budget's tail, so this only stops early when a refused
+                    # payment used it up). Gated on max_resigns.
+                    if max_resigns > 0 and payment_required is not None:
+                        if signatures.poll_payment_due(now):
+                            fresh = _sign_poll_payment()
+                            if fresh is not None:
+                                poll_headers["PAYMENT-SIGNATURE"] = fresh
+                                payment_signed_at = now
+                            # A failed re-sign keeps the prior signature.
+                        elif now - payment_signed_at >= self.MEDIA_RESIGN_FRESH_SECONDS:
+                            if signatures.speculative_spent:
+                                raise _unfinished_error(
+                                    f"{label} stopped polling job {job_id}: it signed "
+                                    f"{signatures.signed} payments on its polls, the most "
+                                    f"it may sign before the job finishes (last status: "
+                                    f"{last_status})."
+                                )
+                            next_wait = max(0.0, signatures.next_due - now)
+                            continue
+                    request_headers = poll_headers
+                if "PAYMENT-SIGNATURE" in request_headers and not proof_request:
+                    payment_poll_sent = True
 
             try:
                 poll_resp = self._client.get(poll_url, headers=request_headers, timeout=eff_timeout)
             except httpx.TransportError as exc:
                 if not sending_paid_completion:
+                    if (
+                        not proof_request
+                        and "PAYMENT-SIGNATURE" in request_headers
+                        and not settled_at_submit
+                    ):
+                        # A paid poll of a video may have landed on the finished
+                        # clip and settled it, with only the answer lost: the
+                        # wrapper tags the error so nothing buys the job again.
+                        state.completion_sent = True
                     raise
                 # The payment may have reached the gateway and settled, with
                 # only the answer lost. The next ownership poll reads the job's
@@ -2733,8 +3009,10 @@ class SolanaLLMClient:
                 raise PaymentError(
                     f"{label}: the paid poll for the finished job failed in transit "
                     f"({type(exc).__name__}). The payment may have settled: re-poll "
-                    f"{poll_url} with the same wallet before submitting again."
+                    f"{poll_url} with the same wallet before submitting again. "
+                    f"{_resume_steps()}"
                 ) from exc
+            clock_moved = clock.observe(poll_resp.headers)
             try:
                 poll_data = poll_resp.json()
             except Exception:
@@ -2743,7 +3021,7 @@ class SolanaLLMClient:
                 poll_data = {}
             last_status = poll_data.get("status", last_status)
 
-            if ownership and sending_paid_completion and poll_resp.status_code == 402:
+            if sending_paid_completion and poll_resp.status_code == 402:
                 # The one payment did not settle on this poll: another poll holds
                 # the job's settlement claim, the blockhash went stale, or an
                 # earlier settle's outcome is still unknown. The next ownership
@@ -2754,59 +3032,73 @@ class SolanaLLMClient:
                     next_wait = _retry_after_seconds(poll_resp)
                     continue
                 refusal = build_payment_rejected_error(poll_resp)
-                raise PaymentError(
-                    f"{refusal} The payment for the finished job may still settle: "
-                    f"re-poll {poll_url} with the same wallet before submitting again."
-                ) from refusal
+                raise _paid_job_error(str(refusal)) from refusal
 
-            if ownership and not sending_paid_completion:
-                if poll_kind is not None and is_poll_ownership_refusal(
-                    poll_kind, poll_resp.status_code, poll_data
-                ):
-                    _fall_back_to_payment_polls(
+            if proof_request:
+                # A finished, unpaid video: this 402 is the challenge for the one
+                # payment that settles it.
+                completion_header = (
+                    (self._extract_payment_header(poll_resp) or None)
+                    if poll_kind == "video"
+                    and poll_resp.status_code == 402
+                    and poll_data.get("status") == "completed"
+                    else None
+                )
+                if completion_header is None and poll_kind is not None:
+                    refusal_reason = (
                         f"the gateway refused the poll ownership proof "
                         f"(HTTP {poll_resp.status_code} {poll_data.get('error')!r})"
+                        if is_poll_ownership_refusal(poll_kind, poll_resp.status_code, poll_data)
+                        # Any other 402 on a proof poll (a batch-billed image job
+                        # asks for its batch payment): the payment path.
+                        else "the poll answered 402" if poll_resp.status_code == 402 else None
                     )
-                    continue
-                if poll_resp.status_code == 402:
-                    challenge_header = self._extract_payment_header(poll_resp)
-                    if (
-                        poll_kind == "video"
-                        and poll_data.get("status") == "completed"
-                        and challenge_header
-                    ):
-                        # The clip is ready and unpaid: this 402 is the challenge
-                        # for the one payment that settles it.
-                        if completion_payments_left <= 0:
-                            raise build_payment_rejected_error(poll_resp)
-                        if _time.monotonic() >= deadline:
-                            # Out of budget: sign nothing new (the payment a
-                            # signature is already out for is the timeout's
-                            # concern); the 504 below says how to resume.
-                            break
-                        completion_payments_left -= 1
-                        completion_required = decode_payment_required_header(challenge_header)
-                        # Spend limits, before signing the one payment that
-                        # settles the clip. The terms guard below pins it to the
-                        # submit's amount, so that is the quote when the
-                        # challenge has none to read.
-                        completion_quote = _quoted_cost_usd(completion_required)
-                        _enforce_spend_limits(
-                            self,
-                            completion_quote if completion_quote is not None else cost_usd,
-                            body.get("model"),
-                        )
-                        completion_payload = self._sign_payment(completion_required)
-                        if orig_amount is not None:
-                            # Same guard as a mid-poll re-sign: the completion
-                            # challenge must charge what the submit authorized.
-                            _assert_same_payment_terms(completion_payload, orig_amount, orig_pay_to)
-                        paid_completion_header = encode_payment_signature_header(completion_payload)
-                        completion_paid = True
+                    if refusal_reason is not None:
+                        if clock_moved and not immediate_retry:
+                            # This machine's clock is off, as the refusal's Date
+                            # shows: the proof was stale, not wrong. Re-date it on
+                            # the corrected clock before paying for a poll.
+                            retry_proof_now = True
+                            continue
+                        _note_proof_refused(refusal_reason)
                         continue
-                    # Any other 402 on an ownership poll (a batch-billed image
-                    # job asks for its batch payment): the payment path.
-                    _fall_back_to_payment_polls("the poll answered 402")
+                # The proof was answered: no paid poll is needed from here on.
+                proof_refused = False
+                if completion_header is not None:
+                    if completion_payments_left <= 0:
+                        raise build_payment_rejected_error(poll_resp)
+                    if not signatures.completion_allowed():
+                        # Unreachable before a completion payment was sent: one
+                        # signature is always held back for it.
+                        raise _paid_job_error(
+                            f"{label}: stopped after signing {signatures.signed} payments "
+                            f"on the polls of job {job_id}, the most one job may sign."
+                        )
+                    if _time.monotonic() >= deadline:
+                        # Out of budget: sign nothing new (the payment a
+                        # signature is already out for is the timeout's
+                        # concern); the 504 below says how to resume.
+                        break
+                    completion_payments_left -= 1
+                    completion_required = decode_payment_required_header(completion_header)
+                    # Spend limits, before signing the one payment that
+                    # settles the clip. The terms guard below pins it to the
+                    # submit's amount, so that is the quote when the
+                    # challenge has none to read.
+                    completion_quote = _quoted_cost_usd(completion_required)
+                    _enforce_spend_limits(
+                        self,
+                        completion_quote if completion_quote is not None else cost_usd,
+                        body.get("model"),
+                    )
+                    completion_payload = self._sign_payment(completion_required)
+                    signatures.record_completion_payment()
+                    if orig_amount is not None:
+                        # Same guard as a mid-poll re-sign: the completion
+                        # challenge must charge what the submit authorized.
+                        _assert_same_payment_terms(completion_payload, orig_amount, orig_pay_to)
+                    paid_completion_header = encode_payment_signature_header(completion_payload)
+                    completion_paid = True
                     continue
 
             if poll_resp.status_code == 402:
@@ -2823,7 +3115,8 @@ class SolanaLLMClient:
                 # the stale signature to solicit a fresh 402 (new blockhash),
                 # re-sign, and keep polling. Mirrors the Base VideoClient. A
                 # fresh signature that 402s again is a genuine payment problem.
-                if resigns_left > 0:
+                # Each re-sign counts against the job's signature cap.
+                if resigns_left > 0 and not signatures.speculative_spent:
                     resigns_left -= 1
                     resign_payload = None
                     try:
@@ -2832,6 +3125,7 @@ class SolanaLLMClient:
                             headers={"User-Agent": _get_user_agent()},
                             timeout=eff_timeout,
                         )
+                        clock.observe(challenge.headers)
                         resign_header = self._extract_payment_header(challenge)
                         if challenge.status_code == 402 and resign_header:
                             resign_required = decode_payment_required_header(resign_header)
@@ -2843,6 +3137,7 @@ class SolanaLLMClient:
                         # settled here.
                         resign_payload = None
                     if resign_payload is not None:
+                        signatures.record_poll_payment(_time.monotonic())
                         # Refuse a re-challenge that reprices or redirects the
                         # payment vs. what this job originally authorized. This
                         # PaymentError must propagate (NOT fall through to the
@@ -2852,8 +3147,22 @@ class SolanaLLMClient:
                         poll_headers["PAYMENT-SIGNATURE"] = encode_payment_signature_header(
                             resign_payload
                         )
+                        payment_signed_at = _time.monotonic()
+                        # Between payment polls a proof is sent: send this one next.
+                        resend_payment_now = proofs
                         continue
-                raise build_payment_rejected_error(poll_resp)
+                elif resigns_left > 0 and proofs:
+                    # The cap allows no more poll payments: keep sending the free
+                    # proof until the deadline (it may be answered again).
+                    continue
+                refusal = build_payment_rejected_error(poll_resp)
+                if resigns_left > 0 and signatures.speculative_spent:
+                    raise PaymentError(
+                        f"{refusal} No more payments are signed for job {job_id}: "
+                        f"{signatures.signed} were signed on its polls, at most "
+                        f"{signatures.cap} per job. {_resume_steps()}"
+                    ) from refusal
+                raise refusal
 
             if last_status == "failed":
                 raise APIError(
@@ -2869,6 +3178,11 @@ class SolanaLLMClient:
                     retry_after=retry_after_of(poll_resp),
                 )
 
+            # Whether this request is on the ownership flow (a proof poll, or
+            # the paid completion GET). There, success is a 200: the
+            # completion 402's body already says status "completed", so the
+            # carried-over status alone must never turn an error into a result.
+            ownership_request = proof_request or sending_paid_completion
             # Terminal success is keyed on status, NOT the HTTP code — the
             # gateway settles the moment a poll reports completed, so a
             # completed-but-non-200 poll (which the caller was already charged
@@ -2885,8 +3199,9 @@ class SolanaLLMClient:
                     return poll_data
                 # An ownership poll can be handed a clip some earlier poll paid
                 # for ("already_settled"); only a payment this call signed is
-                # booked to this session.
-                paid_by_this_call = completion_paid or not ownership
+                # booked to this session. A payment poll of this job may have
+                # been the one that settled it.
+                paid_by_this_call = completion_paid or payment_poll_sent or not proofs
                 if not charged_at_submit and paid_by_this_call:
                     # Completed without settling (X-Settlement-Skipped /
                     # X-Payment-Waived): no money moved, book and log $0.
@@ -2926,44 +3241,8 @@ class SolanaLLMClient:
                     retry_after=retry_after_of(poll_resp),
                 )
 
-        raise APIError(
-            (
-                (
-                    f"{label} did not complete within {budget:.0f}s "
-                    f"(last status: {last_status}). Credit was reserved when the job "
-                    "was accepted and is charged only when it completes; the job "
-                    "stays claimable for ~48h — re-poll poll_url with the same API "
-                    "key to fetch the result."
-                )
-                if account_job
-                else (
-                    (
-                        f"{label} did not complete within {budget:.0f}s "
-                        f"(last status: {last_status}). Payment was settled at submit; "
-                        "the job stays claimable for ~48h — re-poll poll_url with a "
-                        "fresh signature from the same wallet to fetch the result."
-                    )
-                    if settled_at_submit
-                    else (
-                        (
-                            f"{label} did not complete within {budget:.0f}s "
-                            f"(last status: {last_status}). A payment for the finished job "
-                            "was sent and may still settle: re-poll poll_url with the same "
-                            "wallet before submitting again (no new charge if it settled)."
-                        )
-                        if state.completion_sent
-                        else (
-                            f"{label} did not complete within {budget:.0f}s "
-                            f"(last status: {last_status}). Settlement only happens on "
-                            "completion, so no payment was taken. The job stays claimable "
-                            "for ~48h — re-poll poll_url with a fresh signature from the "
-                            "same wallet to fetch (and settle) the finished result."
-                        )
-                    )
-                )
-            ),
-            504,
-            {"id": job_id, "last_status": last_status, "poll_url": poll_url},
+        raise _unfinished_error(
+            f"{label} did not complete within {budget:.0f}s (last status: {last_status})."
         )
 
     def image(
@@ -3234,6 +3513,7 @@ class SolanaLLMClient:
                     orig_amount=payload.accepted.amount if payload is not None else None,
                     orig_pay_to=payload.accepted.pay_to if payload is not None else None,
                     book_completion=False,
+                    submit_headers=paid_headers,
                 )
             except (httpx.HTTPError, APIError) as exc:
                 # The track was paid for at POST: nothing may buy a retry.
@@ -5676,6 +5956,7 @@ class AsyncSolanaLLMClient:
                     orig_amount=payload.accepted.amount if payload is not None else None,
                     orig_pay_to=payload.accepted.pay_to if payload is not None else None,
                     book_completion=False,
+                    submit_headers=paid_headers,
                 )
             except (httpx.HTTPError, APIError) as exc:
                 # The track was paid for at POST: nothing may buy a retry.
@@ -6224,6 +6505,7 @@ class AsyncSolanaLLMClient:
             cost_usd=cost_usd,
             orig_amount=orig_amount,
             orig_pay_to=orig_pay_to,
+            submit_headers=submit_resp.headers,
         )
 
     async def _poll_media_job(
@@ -6269,6 +6551,7 @@ class AsyncSolanaLLMClient:
         orig_amount: Any,
         orig_pay_to: Any,
         book_completion: bool = True,
+        submit_headers: Any = None,
     ) -> dict[str, Any]:
         """Async mirror of :meth:`SolanaLLMClient._poll_media_job`: poll an
         accepted media job (``202 + poll_url``) to completion.
@@ -6279,12 +6562,13 @@ class AsyncSolanaLLMClient:
         were paid at POST, so their polls never pay. A finished, unpaid video
         answers 402 with the x402 challenge and ``status: "completed"``: ONE
         payment is signed from that challenge and the same GET is re-sent with
-        it, which settles the clip. A poll that refuses the proof as "no such
-        job" falls back, once, to the payment-signature polling below; so does
-        any other 402 (a batch-billed image job).
+        it, which settles the clip. Proofs are dated on the gateway's clock
+        (its ``Date`` header); a job whose proof is refused is also polled by
+        payment, spaced, capped and pinned to the submit's terms, with the proof
+        retried between those polls. See the sync method for the full rule.
 
-        Account rail, or a wallet whose signer exposes no keypair: the
-        payment-signature polling, unchanged.
+        Account rail, or a wallet whose signer exposes no keypair: polled by
+        payment throughout, the payment re-signed at the same spacing.
 
         ``book_completion=False`` is for a caller that already booked and logged
         the paid POST (music on the wallet rail): the completed poll is returned
@@ -6323,19 +6607,21 @@ class AsyncSolanaLLMClient:
         # a route the gateway knows a <kind> for, with a key that can sign.
         poll_kind = None if account_job else poll_kind_for_url(poll_url)
         poll_keypair = self._poll_keypair if poll_kind is not None else None
-        ownership = poll_keypair is not None
+        proofs = poll_keypair is not None
         poll_job = poll_job_id(poll_url)
         # Payment signatures a finished video may cost under ownership polling:
         # the one that settles it, plus the same re-sign allowance the payment
         # path has for a settle that failed (stale blockhash, a concurrent claim).
+        # The job's signature cap (below) bounds these too.
         completion_payments_left = 1 + max_resigns
         completion_paid = False
         # Set when a completed video's 402 was just signed: the next request is
         # that paid GET, sent at once rather than after the poll interval.
         paid_completion_header: str | None = None
-        # The gateway's Retry-After on a paid completion poll it could not
-        # settle yet (a claim held while an earlier settle's outcome is
-        # resolved): honoured by the next ownership poll instead of the interval.
+        # How long the next poll waits instead of the interval: the gateway's
+        # Retry-After on a paid completion poll it could not settle yet (a claim
+        # held while an earlier settle's outcome is resolved), or, polling by
+        # payment, the wait until the next payment may be signed.
         next_wait: float | None = None
 
         budget = (
@@ -6348,40 +6634,163 @@ class AsyncSolanaLLMClient:
             if poll_interval_seconds is not None
             else SolanaLLMClient.IMAGE_POLL_INTERVAL_SECONDS
         )
-        deadline = _time.monotonic() + budget
+        started = _time.monotonic()
+        deadline = started + budget
         last_status = submit_data.get("status", "queued")
         resigns_left = max_resigns
-        last_resign_at = _time.monotonic()
+        # Every payment this job's polls sign is counted, spaced and capped
+        # (MAX_POLL_SIGNATURES_PER_JOB); a video holds one back for its finished
+        # clip, a job paid at submit has no completion payment to hold one for.
+        signatures = _PollSignatureBudget(
+            budget,
+            SolanaLLMClient.MEDIA_RESIGN_FRESH_SECONDS,
+            now=started,
+            deadline=deadline,
+            interval=interval,
+            holding_one=not proofs,
+            # A job paid at submit has no completion payment to hold one back for.
+            completion_reserve=not settled_at_submit,
+        )
+        # When the payment on poll_headers was signed (the submit's: just now).
+        payment_signed_at = started
+        # Proofs are dated on the gateway's clock, from the submit's own Date on.
+        clock = PollClock()
+        clock.observe(submit_headers)
+        # Whether the last proof was refused. While it is, the job is also polled
+        # the old way, by a payment signed for that poll, within the cap and its
+        # spacing; the free proof is retried between those, and a proof that is
+        # answered again ends the paid polling.
+        proof_refused = False
+        fallback_logged = False
+        # The next request re-sends the proof at once: the refusal's Date header
+        # moved the clock, so that proof was stale rather than wrong.
+        retry_proof_now = False
+        # The next request re-sends poll_headers: a payment poll was refused and
+        # its payment re-signed (needed only while proofs run between payment
+        # polls; polled by payment throughout, every request sends it).
+        resend_payment_now = False
+        # Whether any poll of this job carried a payment other than the
+        # completion's: such a payment may have settled the clip.
+        payment_poll_sent = False
 
-        async def _fall_back_to_payment_polls(reason: str) -> None:
-            nonlocal ownership, last_resign_at
-            ownership = False
-            logger.warning(
-                "%s job %s: %s; falling back to payment-signature polling for this job.",
-                label,
-                job_id,
-                reason,
-            )
-            if payment_required is not None:
-                try:
-                    poll_headers["PAYMENT-SIGNATURE"] = encode_payment_signature_header(
-                        await self._sign_payment(_without_quoted_blockhash(payment_required))
+        def _note_proof_refused(reason: str) -> None:
+            nonlocal proof_refused, fallback_logged
+            proof_refused = True
+            if not fallback_logged:
+                fallback_logged = True
+                logger.warning(
+                    "%s job %s: %s; falling back to payment-signature polling for this job "
+                    "(at most %d payments, %.0fs apart; the proof is retried between them).",
+                    label,
+                    job_id,
+                    reason,
+                    signatures.cap - 1,
+                    signatures.spacing,
+                )
+
+        async def _sign_poll_payment() -> str | None:
+            """Sign a payment for a poll from the submit's ORIGINAL challenge:
+            same amount and pay_to, only a freshly fetched blockhash (the
+            challenge's quoted one is dropped first: x402 >= 2.17 signs on a
+            quote, and this one is as old as the challenge). Pinned to the
+            submit's terms, and counted against the job's cap. None when the
+            signer failed (an RPC hiccup): best effort, the loop carries on."""
+            try:
+                payload = await self._sign_payment(_without_quoted_blockhash(payment_required))
+            except Exception:
+                return None
+            signatures.record_poll_payment(_time.monotonic())
+            if orig_amount is not None:
+                _assert_same_payment_terms(payload, orig_amount, orig_pay_to)
+            return encode_payment_signature_header(payload)
+
+        def _proof_headers() -> dict[str, str]:
+            assert poll_keypair is not None and poll_kind is not None
+            return {
+                "User-Agent": _get_user_agent(),
+                **poll_auth_headers(poll_keypair, poll_kind, poll_job, now_s=clock.now_s()),
+            }
+
+        def _resume_steps() -> str:
+            if account_job or poll_kind is None:
+                return f"To resume job {job_id}: GET {poll_url} with the same credentials."
+            if proof_refused:
+                # The gateway refused the proof for this job (not a clock it
+                # could be corrected for: a refusal whose Date moved the clock
+                # is retried first), so offering it back would not work.
+                return payment_poll_resume_steps(
+                    poll_kind, poll_job, poll_url, orig_amount, orig_pay_to
+                )
+            # The proof was answered, or never tried: it is the free way back.
+            return poll_resume_steps(poll_kind, poll_job, poll_url)
+
+        def _unfinished_error(headline: str) -> APIError:
+            """The job is still claimable but this call stops following it:
+            where its money stands, and how to fetch it by hand."""
+            billing = (
+                (
+                    "Credit was reserved when the job was accepted and is charged only "
+                    "when it completes; the job stays claimable for ~48h — re-poll "
+                    "poll_url with the same API key to fetch the result."
+                )
+                if account_job
+                else (
+                    (
+                        "Payment was settled at submit; the job stays claimable for ~48h — "
+                        "re-poll poll_url with a fresh signature from the same wallet to "
+                        "fetch the result."
                     )
-                    last_resign_at = _time.monotonic()
-                except Exception:
-                    # Same tolerance as the proactive re-sign: keep the submit
-                    # signature, and the payment path's 402 re-sign takes over.
-                    pass
+                    if settled_at_submit
+                    else (
+                        (
+                            "A payment for the finished job was sent and may still settle: "
+                            "re-poll poll_url with the same wallet before submitting again "
+                            "(no new charge if it settled)."
+                        )
+                        if state.completion_sent
+                        else (
+                            "Settlement only happens on completion, so no payment was taken. "
+                            "The job stays claimable for ~48h — re-poll poll_url with a fresh "
+                            "signature from the same wallet to fetch (and settle) the "
+                            "finished result."
+                        )
+                    )
+                )
+            )
+            refused_note = (
+                f" The gateway refused the poll ownership proof; {signatures.signed} of at "
+                f"most {signatures.cap} payments were signed on this job's polls."
+                if proof_refused
+                else ""
+            )
+            resume = "" if account_job else _resume_steps()
+            return APIError(
+                f"{headline} {billing}{refused_note}" + (f" {resume}" if resume else ""),
+                504,
+                {
+                    "id": job_id,
+                    "job_id": poll_job,
+                    "last_status": last_status,
+                    "poll_url": poll_url,
+                    **({"resume": resume} if resume else {}),
+                },
+            )
+
+        def _paid_job_error(why: str) -> PaymentError:
+            """Stop following a job whose money may already have moved."""
+            return PaymentError(
+                f"{why} The payment for the finished job may still settle: re-poll "
+                f"{poll_url} with the same wallet before submitting again. {_resume_steps()}"
+            )
 
         # A completion payment signed just before the deadline is still sent:
         # leaving it unsent would strand a finished clip behind a spent signature.
         while paid_completion_header is not None or _time.monotonic() < deadline:
             sending_paid_completion = paid_completion_header is not None
-            # Whether this request is on the ownership flow (a proof poll, or
-            # the paid completion GET). There, success is a 200: the
-            # completion 402's body already says status "completed", so the
-            # carried-over status alone must never turn an error into a result.
-            ownership_request = ownership or sending_paid_completion
+            # Whether this request carries the ownership proof.
+            proof_request = False
+            # Whether it re-sends a proof the moment the last one was refused.
+            immediate_retry = retry_proof_now
             request_headers: dict[str, str]
             if paid_completion_header is not None:
                 request_headers = {
@@ -6390,51 +6799,72 @@ class AsyncSolanaLLMClient:
                 }
                 paid_completion_header = None
                 state.completion_sent = True
-            elif ownership and poll_kind is not None:
-                # A Retry-After never sleeps past the poll budget.
-                await asyncio.sleep(
-                    interval
-                    if next_wait is None
-                    else min(next_wait, max(0.0, deadline - _time.monotonic()))
-                )
-                next_wait = None
-                request_headers = {
-                    "User-Agent": _get_user_agent(),
-                    **poll_auth_headers(poll_keypair, poll_kind, poll_job),
-                }
             else:
-                await asyncio.sleep(interval)
-
-                # Keep the settlement blockhash fresh (poll-based media path only,
-                # gated on max_resigns). Re-sign the ORIGINAL challenge — same
-                # amount/pay_to, only a freshly-fetched blockhash (the challenge's quoted
-                # blockhash is dropped first: x402 >= 2.17 signs on a quote, and this
-                # one is as old as the challenge) — so that whenever
-                # upstream flips to "completed" the signature is
-                # <MEDIA_RESIGN_FRESH_SECONDS old and settlement can't hit a
-                # stale-blockhash transaction_simulation_failed. Only the completed
-                # poll actually settles; in-progress polls ignore the header, so
-                # re-signing here never double-charges.
-                if (
-                    max_resigns > 0
+                if retry_proof_now:
+                    retry_proof_now = False
+                else:
+                    # A Retry-After never sleeps past the poll budget.
+                    await asyncio.sleep(
+                        interval
+                        if next_wait is None
+                        else min(next_wait, max(0.0, deadline - _time.monotonic()))
+                    )
+                    next_wait = None
+                now = _time.monotonic()
+                if resend_payment_now:
+                    resend_payment_now = False
+                    request_headers = poll_headers
+                elif proofs and not (
+                    proof_refused
                     and payment_required is not None
-                    and _time.monotonic() - last_resign_at
-                    >= SolanaLLMClient.MEDIA_RESIGN_FRESH_SECONDS
+                    and signatures.poll_payment_due(now)
                 ):
-                    try:
-                        fresh_payload = await self._sign_payment(
-                            _without_quoted_blockhash(payment_required)
-                        )
-                        poll_headers["PAYMENT-SIGNATURE"] = encode_payment_signature_header(
-                            fresh_payload
-                        )
-                        last_resign_at = _time.monotonic()
-                    except Exception:
-                        # Best-effort only: a failed proactive re-sign (RPC hiccup,
-                        # SolanaRpcException, etc.) must never abort the poll loop —
-                        # we simply keep the prior signature (pre-fix behaviour).
-                        pass
-                request_headers = poll_headers
+                    proof_request = True
+                    request_headers = _proof_headers()
+                elif proofs:
+                    # The proof is refused and a paid poll is due: one poll the
+                    # old way, with a payment signed for it, so it is fresh when
+                    # the gateway verifies it (or settles it, if the job is done).
+                    fresh = await _sign_poll_payment()
+                    if fresh is None:
+                        proof_request = True
+                        request_headers = _proof_headers()
+                    else:
+                        poll_headers["PAYMENT-SIGNATURE"] = fresh
+                        payment_signed_at = now
+                        request_headers = poll_headers
+                else:
+                    # Polled by payment throughout (no key to sign a proof with).
+                    # Keep the payment fresh by re-signing the ORIGINAL challenge,
+                    # so that whenever upstream flips to "completed" the signature
+                    # is <MEDIA_RESIGN_FRESH_SECONDS old and settlement can't hit
+                    # a stale-blockhash transaction_simulation_failed. Only the
+                    # completed poll settles; in-progress polls only verify. The
+                    # re-signs are spaced (budget / cap) and capped, and a payment
+                    # older than MEDIA_RESIGN_FRESH_SECONDS is not sent: the poll
+                    # waits for the next re-sign instead (the last re-sign is kept
+                    # for the budget's tail, so this only stops early when a refused
+                    # payment used it up). Gated on max_resigns.
+                    if max_resigns > 0 and payment_required is not None:
+                        if signatures.poll_payment_due(now):
+                            fresh = await _sign_poll_payment()
+                            if fresh is not None:
+                                poll_headers["PAYMENT-SIGNATURE"] = fresh
+                                payment_signed_at = now
+                            # A failed re-sign keeps the prior signature.
+                        elif now - payment_signed_at >= SolanaLLMClient.MEDIA_RESIGN_FRESH_SECONDS:
+                            if signatures.speculative_spent:
+                                raise _unfinished_error(
+                                    f"{label} stopped polling job {job_id}: it signed "
+                                    f"{signatures.signed} payments on its polls, the most "
+                                    f"it may sign before the job finishes (last status: "
+                                    f"{last_status})."
+                                )
+                            next_wait = max(0.0, signatures.next_due - now)
+                            continue
+                    request_headers = poll_headers
+                if "PAYMENT-SIGNATURE" in request_headers and not proof_request:
+                    payment_poll_sent = True
 
             try:
                 poll_resp = await self._client.get(
@@ -6442,16 +6872,29 @@ class AsyncSolanaLLMClient:
                 )
             except httpx.TransportError as exc:
                 if not sending_paid_completion:
+                    if (
+                        not proof_request
+                        and "PAYMENT-SIGNATURE" in request_headers
+                        and not settled_at_submit
+                    ):
+                        # A paid poll of a video may have landed on the finished
+                        # clip and settled it, with only the answer lost: the
+                        # wrapper tags the error so nothing buys the job again.
+                        state.completion_sent = True
                     raise
-                # See the sync helper: the payment may have settled; the next
-                # ownership poll reads the job's settlement record.
+                # The payment may have reached the gateway and settled, with
+                # only the answer lost. The next ownership poll reads the job's
+                # settlement record: "already settled" (no new charge) or, if
+                # it never settled, a fresh challenge.
                 if completion_payments_left > 0:
                     continue
                 raise PaymentError(
                     f"{label}: the paid poll for the finished job failed in transit "
                     f"({type(exc).__name__}). The payment may have settled: re-poll "
-                    f"{poll_url} with the same wallet before submitting again."
+                    f"{poll_url} with the same wallet before submitting again. "
+                    f"{_resume_steps()}"
                 ) from exc
+            clock_moved = clock.observe(poll_resp.headers)
             try:
                 poll_data = poll_resp.json()
             except Exception:
@@ -6460,7 +6903,7 @@ class AsyncSolanaLLMClient:
                 poll_data = {}
             last_status = poll_data.get("status", last_status)
 
-            if ownership and sending_paid_completion and poll_resp.status_code == 402:
+            if sending_paid_completion and poll_resp.status_code == 402:
                 # The one payment did not settle on this poll: another poll holds
                 # the job's settlement claim, the blockhash went stale, or an
                 # earlier settle's outcome is still unknown. The next ownership
@@ -6471,59 +6914,73 @@ class AsyncSolanaLLMClient:
                     next_wait = _retry_after_seconds(poll_resp)
                     continue
                 refusal = build_payment_rejected_error(poll_resp)
-                raise PaymentError(
-                    f"{refusal} The payment for the finished job may still settle: "
-                    f"re-poll {poll_url} with the same wallet before submitting again."
-                ) from refusal
+                raise _paid_job_error(str(refusal)) from refusal
 
-            if ownership and not sending_paid_completion:
-                if poll_kind is not None and is_poll_ownership_refusal(
-                    poll_kind, poll_resp.status_code, poll_data
-                ):
-                    await _fall_back_to_payment_polls(
+            if proof_request:
+                # A finished, unpaid video: this 402 is the challenge for the one
+                # payment that settles it.
+                completion_header = (
+                    (SolanaLLMClient._extract_payment_header(poll_resp) or None)
+                    if poll_kind == "video"
+                    and poll_resp.status_code == 402
+                    and poll_data.get("status") == "completed"
+                    else None
+                )
+                if completion_header is None and poll_kind is not None:
+                    refusal_reason = (
                         f"the gateway refused the poll ownership proof "
                         f"(HTTP {poll_resp.status_code} {poll_data.get('error')!r})"
+                        if is_poll_ownership_refusal(poll_kind, poll_resp.status_code, poll_data)
+                        # Any other 402 on a proof poll (a batch-billed image job
+                        # asks for its batch payment): the payment path.
+                        else "the poll answered 402" if poll_resp.status_code == 402 else None
                     )
-                    continue
-                if poll_resp.status_code == 402:
-                    challenge_header = SolanaLLMClient._extract_payment_header(poll_resp)
-                    if (
-                        poll_kind == "video"
-                        and poll_data.get("status") == "completed"
-                        and challenge_header
-                    ):
-                        # The clip is ready and unpaid: this 402 is the challenge
-                        # for the one payment that settles it.
-                        if completion_payments_left <= 0:
-                            raise build_payment_rejected_error(poll_resp)
-                        if _time.monotonic() >= deadline:
-                            # Out of budget: sign nothing new (the payment a
-                            # signature is already out for is the timeout's
-                            # concern); the 504 below says how to resume.
-                            break
-                        completion_payments_left -= 1
-                        completion_required = decode_payment_required_header(challenge_header)
-                        # Spend limits, before signing the one payment that
-                        # settles the clip. The terms guard below pins it to the
-                        # submit's amount, so that is the quote when the
-                        # challenge has none to read.
-                        completion_quote = _quoted_cost_usd(completion_required)
-                        _enforce_spend_limits(
-                            self,
-                            completion_quote if completion_quote is not None else cost_usd,
-                            body.get("model"),
-                        )
-                        completion_payload = await self._sign_payment(completion_required)
-                        if orig_amount is not None:
-                            # Same guard as a mid-poll re-sign: the completion
-                            # challenge must charge what the submit authorized.
-                            _assert_same_payment_terms(completion_payload, orig_amount, orig_pay_to)
-                        paid_completion_header = encode_payment_signature_header(completion_payload)
-                        completion_paid = True
+                    if refusal_reason is not None:
+                        if clock_moved and not immediate_retry:
+                            # This machine's clock is off, as the refusal's Date
+                            # shows: the proof was stale, not wrong. Re-date it on
+                            # the corrected clock before paying for a poll.
+                            retry_proof_now = True
+                            continue
+                        _note_proof_refused(refusal_reason)
                         continue
-                    # Any other 402 on an ownership poll (a batch-billed image
-                    # job asks for its batch payment): the payment path.
-                    await _fall_back_to_payment_polls("the poll answered 402")
+                # The proof was answered: no paid poll is needed from here on.
+                proof_refused = False
+                if completion_header is not None:
+                    if completion_payments_left <= 0:
+                        raise build_payment_rejected_error(poll_resp)
+                    if not signatures.completion_allowed():
+                        # Unreachable before a completion payment was sent: one
+                        # signature is always held back for it.
+                        raise _paid_job_error(
+                            f"{label}: stopped after signing {signatures.signed} payments "
+                            f"on the polls of job {job_id}, the most one job may sign."
+                        )
+                    if _time.monotonic() >= deadline:
+                        # Out of budget: sign nothing new (the payment a
+                        # signature is already out for is the timeout's
+                        # concern); the 504 below says how to resume.
+                        break
+                    completion_payments_left -= 1
+                    completion_required = decode_payment_required_header(completion_header)
+                    # Spend limits, before signing the one payment that
+                    # settles the clip. The terms guard below pins it to the
+                    # submit's amount, so that is the quote when the
+                    # challenge has none to read.
+                    completion_quote = _quoted_cost_usd(completion_required)
+                    _enforce_spend_limits(
+                        self,
+                        completion_quote if completion_quote is not None else cost_usd,
+                        body.get("model"),
+                    )
+                    completion_payload = await self._sign_payment(completion_required)
+                    signatures.record_completion_payment()
+                    if orig_amount is not None:
+                        # Same guard as a mid-poll re-sign: the completion
+                        # challenge must charge what the submit authorized.
+                        _assert_same_payment_terms(completion_payload, orig_amount, orig_pay_to)
+                    paid_completion_header = encode_payment_signature_header(completion_payload)
+                    completion_paid = True
                     continue
 
             if poll_resp.status_code == 402:
@@ -6540,7 +6997,8 @@ class AsyncSolanaLLMClient:
                 # the stale signature to solicit a fresh 402 (new blockhash),
                 # re-sign, and keep polling. Mirrors the Base VideoClient. A
                 # fresh signature that 402s again is a genuine payment problem.
-                if resigns_left > 0:
+                # Each re-sign counts against the job's signature cap.
+                if resigns_left > 0 and not signatures.speculative_spent:
                     resigns_left -= 1
                     resign_payload = None
                     try:
@@ -6549,6 +7007,7 @@ class AsyncSolanaLLMClient:
                             headers={"User-Agent": _get_user_agent()},
                             timeout=eff_timeout,
                         )
+                        clock.observe(challenge.headers)
                         resign_header = SolanaLLMClient._extract_payment_header(challenge)
                         if challenge.status_code == 402 and resign_header:
                             resign_required = decode_payment_required_header(resign_header)
@@ -6560,6 +7019,7 @@ class AsyncSolanaLLMClient:
                         # settled here.
                         resign_payload = None
                     if resign_payload is not None:
+                        signatures.record_poll_payment(_time.monotonic())
                         # Refuse a re-challenge that reprices or redirects the
                         # payment vs. what this job originally authorized. This
                         # PaymentError must propagate (NOT fall through to the
@@ -6569,8 +7029,22 @@ class AsyncSolanaLLMClient:
                         poll_headers["PAYMENT-SIGNATURE"] = encode_payment_signature_header(
                             resign_payload
                         )
+                        payment_signed_at = _time.monotonic()
+                        # Between payment polls a proof is sent: send this one next.
+                        resend_payment_now = proofs
                         continue
-                raise build_payment_rejected_error(poll_resp)
+                elif resigns_left > 0 and proofs:
+                    # The cap allows no more poll payments: keep sending the free
+                    # proof until the deadline (it may be answered again).
+                    continue
+                refusal = build_payment_rejected_error(poll_resp)
+                if resigns_left > 0 and signatures.speculative_spent:
+                    raise PaymentError(
+                        f"{refusal} No more payments are signed for job {job_id}: "
+                        f"{signatures.signed} were signed on its polls, at most "
+                        f"{signatures.cap} per job. {_resume_steps()}"
+                    ) from refusal
+                raise refusal
 
             if last_status == "failed":
                 raise APIError(
@@ -6586,6 +7060,11 @@ class AsyncSolanaLLMClient:
                     retry_after=retry_after_of(poll_resp),
                 )
 
+            # Whether this request is on the ownership flow (a proof poll, or
+            # the paid completion GET). There, success is a 200: the
+            # completion 402's body already says status "completed", so the
+            # carried-over status alone must never turn an error into a result.
+            ownership_request = proof_request or sending_paid_completion
             # Terminal success is keyed on status, NOT the HTTP code — the
             # gateway settles the moment a poll reports completed, so a
             # completed-but-non-200 poll (which the caller was already charged
@@ -6602,8 +7081,9 @@ class AsyncSolanaLLMClient:
                     return poll_data
                 # An ownership poll can be handed a clip some earlier poll paid
                 # for ("already_settled"); only a payment this call signed is
-                # booked to this session.
-                paid_by_this_call = completion_paid or not ownership
+                # booked to this session. A payment poll of this job may have
+                # been the one that settled it.
+                paid_by_this_call = completion_paid or payment_poll_sent or not proofs
                 if not charged_at_submit and paid_by_this_call:
                     # Completed without settling (X-Settlement-Skipped /
                     # X-Payment-Waived): no money moved, book and log $0.
@@ -6643,44 +7123,8 @@ class AsyncSolanaLLMClient:
                     retry_after=retry_after_of(poll_resp),
                 )
 
-        raise APIError(
-            (
-                (
-                    f"{label} did not complete within {budget:.0f}s "
-                    f"(last status: {last_status}). Credit was reserved when the job "
-                    "was accepted and is charged only when it completes; the job "
-                    "stays claimable for ~48h — re-poll poll_url with the same API "
-                    "key to fetch the result."
-                )
-                if account_job
-                else (
-                    (
-                        f"{label} did not complete within {budget:.0f}s "
-                        f"(last status: {last_status}). Payment was settled at submit; "
-                        "the job stays claimable for ~48h — re-poll poll_url with a "
-                        "fresh signature from the same wallet to fetch the result."
-                    )
-                    if settled_at_submit
-                    else (
-                        (
-                            f"{label} did not complete within {budget:.0f}s "
-                            f"(last status: {last_status}). A payment for the finished job "
-                            "was sent and may still settle: re-poll poll_url with the same "
-                            "wallet before submitting again (no new charge if it settled)."
-                        )
-                        if state.completion_sent
-                        else (
-                            f"{label} did not complete within {budget:.0f}s "
-                            f"(last status: {last_status}). Settlement only happens on "
-                            "completion, so no payment was taken. The job stays claimable "
-                            "for ~48h — re-poll poll_url with a fresh signature from the "
-                            "same wallet to fetch (and settle) the finished result."
-                        )
-                    )
-                )
-            ),
-            504,
-            {"id": job_id, "last_status": last_status, "poll_url": poll_url},
+        raise _unfinished_error(
+            f"{label} did not complete within {budget:.0f}s (last status: {last_status})."
         )
 
     # ── Prediction Markets (Powered by Predexon) ────────────────────────────
