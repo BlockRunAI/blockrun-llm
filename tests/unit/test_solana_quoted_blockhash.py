@@ -283,6 +283,8 @@ _POLL_KW: dict[str, Any] = {
 }
 
 
+# Re-signs are spaced (budget / 8); the virtual clock keeps the waits instant.
+@pytest.mark.usefixtures("virtual_clock")
 def test_poll_resign_signs_on_a_fresh_blockhash_not_the_quote(harness, monkeypatch):
     client, rpc, _payments, _state = harness
     quoted = _new_hash()
@@ -305,6 +307,8 @@ def test_poll_resign_signs_on_a_fresh_blockhash_not_the_quote(harness, monkeypat
     assert set(poll_hashes) == {rpc.blockhash}
 
 
+# Re-signs are spaced (budget / 8); the virtual clock keeps the waits instant.
+@pytest.mark.usefixtures("virtual_clock")
 async def test_async_poll_resign_signs_on_a_fresh_blockhash_not_the_quote(monkeypatch, tmp_path):
     monkeypatch.setattr(cache_mod, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(cache_mod, "DATA_DIR", tmp_path / "data")

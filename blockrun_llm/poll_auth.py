@@ -13,7 +13,8 @@ ed25519 signature over the job id from the wallet that submitted it:
 ``<kind>`` is ``video``, ``audio`` (music) or ``image``; ``<job id>`` is the
 last path segment of the ``poll_url`` the POST returned, URL-decoded, which is
 the value the gateway verifies against. The gateway accepts a timestamp within
-300s of its clock, so the headers are signed fresh for every poll.
+300s of its clock, so the headers are signed fresh for every poll, dated on the
+gateway's clock as its ``Date`` header reports it (:class:`PollClock`).
 
 Server contract: blockrun-sol ``src/lib/poll-ownership.ts``. Base never sees
 these headers: an EIP-3009 authorization lives for hours, so the Base clients
@@ -22,8 +23,10 @@ keep polling with their payment signature.
 
 from __future__ import annotations
 
+import email.utils
 import time
 from collections.abc import Mapping
+from datetime import timezone
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -32,6 +35,16 @@ PollKind = Literal["video", "audio", "image"]
 POLL_WALLET_HEADER = "x-poll-wallet"
 POLL_TIMESTAMP_HEADER = "x-poll-timestamp"
 POLL_SIGNATURE_HEADER = "x-poll-signature"
+
+# sol's POLL_AUTH_MAX_SKEW_S: how far a proof's timestamp may sit from the
+# gateway's clock, either way.
+POLL_AUTH_MAX_SKEW_S = 300
+
+# The smallest clock offset PollClock corrects for. A Date header has one-second
+# resolution and arrives after a network trip, so a smaller offset is noise, and
+# anything under it is far inside POLL_AUTH_MAX_SKEW_S. A well-synced machine
+# therefore dates its proofs exactly as before.
+POLL_CLOCK_MIN_CORRECTION_S = 60
 
 # The gateway's poll routes, by the <kind> its signature must name. Matched on
 # the path the POST returned, so an unknown route never gets a proof.
@@ -89,6 +102,72 @@ def poll_auth_headers(
     }
 
 
+class PollClock:
+    """Dates ownership proofs on the gateway's clock rather than this machine's.
+
+    A local clock more than :data:`POLL_AUTH_MAX_SKEW_S` off makes the gateway
+    refuse every proof as stale, which would push a job onto paid polling for
+    nothing. Every gateway answer carries its clock in the ``Date`` header (the
+    paid submit's included), so the first proof can already be corrected.
+
+    Only proof timestamps are corrected: payment signatures keep the x402
+    signer's own clock. Mirrors the Go SDK's pollClock and the TS SDK's
+    ``PollClock``.
+    """
+
+    def __init__(self) -> None:
+        self.offset_s = 0
+
+    def now_s(self) -> int:
+        """Unix seconds on the gateway's clock, as far as it is known."""
+        return int(time.time()) + self.offset_s
+
+    def observe(self, headers: Mapping[str, str] | None) -> bool:
+        """Read an answer's ``Date`` header; True when the correction changed.
+
+        Offsets under :data:`POLL_CLOCK_MIN_CORRECTION_S` count as none, and a
+        reading within half that of the current correction changes nothing, so
+        an unreadable or noisy header never moves the clock.
+        """
+        raw = headers.get("date") if headers is not None else None
+        if not raw:
+            return False
+        try:
+            served = email.utils.parsedate_to_datetime(raw)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return False
+        if served.tzinfo is None:  # "-0000": UTC with no zone named
+            served = served.replace(tzinfo=timezone.utc)
+        offset = round(served.timestamp() - time.time())
+        if abs(offset) < POLL_CLOCK_MIN_CORRECTION_S:
+            offset = 0
+        if abs(offset - self.offset_s) < POLL_CLOCK_MIN_CORRECTION_S / 2:
+            return False
+        self.offset_s = offset
+        return True
+
+
+def poll_resume_steps(kind: PollKind, job_id: str, poll_url: str) -> str:
+    """How to fetch a job by hand once the SDK has stopped following it: the
+    poll URL, the job id the proof signs, and the exact proof. The SDK has no
+    public resume call, so this is the way back to a job already paid for."""
+    steps = (
+        f"To resume job {job_id}: GET {poll_url} with headers {POLL_WALLET_HEADER} "
+        f"(the paying wallet's base58 public key), {POLL_TIMESTAMP_HEADER} (unix seconds, "
+        f"within {POLL_AUTH_MAX_SKEW_S}s of the gateway's clock: check this machine's clock) "
+        f"and {POLL_SIGNATURE_HEADER} (base58 ed25519 signature by that wallet over "
+        f'"{poll_auth_message(kind, job_id, 0)[:-1]}<unix seconds>"); '
+        f'blockrun_llm.poll_auth.poll_auth_headers(keypair, "{kind}", "{job_id}") builds '
+        'them. Repeat until it answers status "completed" or "failed".'
+    )
+    if kind == "video":
+        steps += (
+            " When the clip is ready that GET answers 402: pay it once, from the same "
+            "wallet, to receive it."
+        )
+    return steps
+
+
 def is_poll_ownership_refusal(kind: PollKind, status_code: int, body: Any) -> bool:
     """True when a poll carrying x-poll-* got the route's "no such job" answer."""
     expected_status, expected_error = _REFUSAL_BY_KIND[kind]
@@ -111,9 +190,12 @@ def poll_keypair_of(signer: Any) -> Any:
 
 
 __all__ = [
+    "POLL_AUTH_MAX_SKEW_S",
+    "POLL_CLOCK_MIN_CORRECTION_S",
     "POLL_SIGNATURE_HEADER",
     "POLL_TIMESTAMP_HEADER",
     "POLL_WALLET_HEADER",
+    "PollClock",
     "PollKind",
     "is_poll_ownership_refusal",
     "poll_auth_headers",
@@ -121,4 +203,5 @@ __all__ = [
     "poll_job_id",
     "poll_keypair_of",
     "poll_kind_for_url",
+    "poll_resume_steps",
 ]
