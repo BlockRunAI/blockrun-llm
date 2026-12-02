@@ -150,6 +150,12 @@ def signature_hex(signed: Any) -> str:
     return raw if raw.startswith("0x") else "0x" + raw
 
 
+#: The longest an EVM authorization may stay valid, in seconds (see
+#: ``create_payment_payload``). BlockRun's gateways ask for 300, or 600 for
+#: media jobs.
+MAX_AUTHORIZATION_SECONDS = 3600
+
+
 def create_nonce() -> str:
     """Generate a random bytes32 nonce."""
     return "0x" + secrets.token_hex(32)
@@ -167,6 +173,7 @@ def create_payment_payload(
     extensions: dict[str, Any] | None = None,
     asset: str | None = None,
     scheme: str | None = "exact",
+    max_cost_usd: float | None = None,
 ) -> str:
     """
     Create a signed x402 v2 payment payload.
@@ -184,6 +191,9 @@ def create_payment_payload(
         max_timeout_seconds: Max timeout for the payment (default: 300)
         extra: The 402's `extra`. Accepted for compatibility; the domain comes from EVM_NETWORKS.
         asset: The 402's `asset`. Checked against the network's USDC; a mismatch raises ValueError.
+        max_cost_usd: The caller's per-call limit (``max_cost_per_call``), or
+            None. An amount over it raises SpendLimitError before anything is
+            signed; one that cannot be read raises ValueError.
         scheme: The scheme of the requirement being paid (``details["scheme"]``).
             This signs an EIP-3009 transfer, which is the ``exact`` scheme only;
             anything else (e.g. an ``upto`` ceiling) raises ValueError, since it
@@ -197,6 +207,36 @@ def create_payment_payload(
         raise ValueError(
             f"x402 scheme {scheme!r} cannot be signed as an EIP-3009 (exact) transfer; "
             "nothing was signed"
+        )
+    if max_cost_usd is not None:
+        from .types import SpendLimitError
+
+        try:
+            micro = int(str(amount))
+        except ValueError:
+            raise ValueError(
+                f"x402 amount {amount!r} is not an integer; nothing was signed"
+            ) from None
+        if micro < 0 or micro / 1e6 > max_cost_usd:
+            raise SpendLimitError(
+                f"Refused a ${micro / 1e6:.6f} quote: it exceeds the per-call limit of "
+                f"${max_cost_usd:.6f}. Nothing was sent and nothing was charged. "
+                "Raise max_cost_per_call to allow it.",
+                quoted_usd=micro / 1e6,
+                limit_usd=max_cost_usd,
+                scope="call",
+            )
+    # The authorization is valid until now + max_timeout_seconds, so a 402
+    # asking for months would produce a payment that can settle months later.
+    # BlockRun asks for 300 (600 for media jobs); an hour is the ceiling.
+    if (
+        isinstance(max_timeout_seconds, bool)
+        or not isinstance(max_timeout_seconds, int)
+        or not 0 < max_timeout_seconds <= MAX_AUTHORIZATION_SECONDS
+    ):
+        raise ValueError(
+            f"x402 maxTimeoutSeconds {max_timeout_seconds!r} is outside 1..{MAX_AUTHORIZATION_SECONDS}: "
+            "an authorization valid that long is refused; nothing was signed"
         )
     # Current timestamp
     now = int(time.time())

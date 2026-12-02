@@ -30,7 +30,7 @@ from .apikey import (
     api_key_base_url,
     resolve_api_key,
 )
-from .validation import validate_api_url, validate_private_key
+from .validation import resolve_spend_limit, validate_api_url, validate_private_key
 from .wallet import load_wallet
 from .x402 import create_payment_payload, extract_payment_details, parse_payment_required
 
@@ -46,9 +46,14 @@ class _BlockRunX402Transport(httpx.BaseTransport):
     """Custom httpx transport that intercepts 402 responses and signs x402 payments."""
 
     def __init__(
-        self, account: Account, api_url: str, base_transport: httpx.BaseTransport | None = None
+        self,
+        account: Account,
+        api_url: str,
+        base_transport: httpx.BaseTransport | None = None,
+        max_cost_usd: float | None = None,
     ):
         self._account = account
+        self._max_cost_usd = max_cost_usd
         self._api_url = api_url
         self._base = base_transport or httpx.HTTPTransport()
 
@@ -94,6 +99,7 @@ class _BlockRunX402Transport(httpx.BaseTransport):
             extra=details.get("extra"),
             extensions=extensions,
             asset=details.get("asset"),
+            max_cost_usd=self._max_cost_usd,
         )
 
         request.headers["PAYMENT-SIGNATURE"] = payment_payload
@@ -137,6 +143,7 @@ class AnthropicClient:
         private_key: str | None = None,
         api_url: str | None = None,
         timeout: float = DEFAULT_CHAT_TIMEOUT,
+        max_cost_per_call: float | None = None,
         **kwargs,
     ):
         """
@@ -149,6 +156,11 @@ class AnthropicClient:
             api_url: BlockRun API endpoint (default: https://blockrun.ai/api).
             timeout: Request timeout in seconds (default: 600, override via
                      BLOCKRUN_CHAT_TIMEOUT env). Reasoning models need 200–300s+.
+            max_cost_per_call: Refuse to sign a payment over this many USD (also
+                BLOCKRUN_MAX_COST_PER_CALL). Wallet rail only. Default: no limit.
+                The anthropic SDK wraps errors raised by its HTTP transport, so a
+                refusal reaches the caller as ``anthropic.APIConnectionError``
+                whose ``__cause__`` is the SpendLimitError. Nothing is signed.
             **kwargs: Additional keyword arguments passed to anthropic.Anthropic.
 
         Raises:
@@ -214,6 +226,7 @@ class AnthropicClient:
         transport = _BlockRunX402Transport(
             account=account,
             api_url=self._api_url,
+            max_cost_usd=resolve_spend_limit(max_cost_per_call, "BLOCKRUN_MAX_COST_PER_CALL"),
         )
 
         http_client = httpx.Client(transport=transport, timeout=timeout)

@@ -48,6 +48,7 @@ from .tx_log import paid_request_error_prefix
 from .types import APIError, ImageResponse, PaymentError, retry_after_of
 from .validation import (
     build_payment_rejected_error,
+    resolve_spend_limit,
     sanitize_error_response,
     validate_api_url,
     validate_private_key,
@@ -86,6 +87,7 @@ class ImageClient:
         private_key: str | None = None,
         api_url: str | None = None,
         timeout: float = 200.0,  # gpt-image-2 at >=1536px can take ~180s server-side; 200s gives buffer
+        max_cost_per_call: float | None = None,
     ):
         """
         Initialize the BlockRun Image client.
@@ -94,10 +96,17 @@ class ImageClient:
             private_key: EVM wallet private key (or set BLOCKRUN_WALLET_KEY env var)
             api_url: API endpoint URL (default: https://blockrun.ai/api)
             timeout: Request timeout in seconds (default: 200 for images — gpt-image-2 at large sizes can run ~180s server-side)
+            max_cost_per_call: Refuse to sign a payment over this many USD (also
+                BLOCKRUN_MAX_COST_PER_CALL). Default: no limit.
 
         Raises:
             ValueError: If no private key is provided or found in env
         """
+        # Opt-in per-call ceiling, checked before every signature
+        # (create_payment_payload). Same env var as LLMClient.
+        self._max_cost_per_call = resolve_spend_limit(
+            max_cost_per_call, "BLOCKRUN_MAX_COST_PER_CALL"
+        )
         # Get private key from param, environment, or ~/.blockrun/.session file
         from .wallet import load_wallet
 
@@ -359,6 +368,7 @@ class ImageClient:
         # Pass through extensions from server (for Bazaar discovery)
         extensions = payment_required.get("extensions", {})
         payment_payload = create_payment_payload(
+            max_cost_usd=self._max_cost_per_call,
             account=self.account,
             recipient=details["recipient"],
             amount=details["amount"],

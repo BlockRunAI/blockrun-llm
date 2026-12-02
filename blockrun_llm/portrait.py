@@ -65,6 +65,7 @@ from .types import (
 from .validation import (
     build_payment_rejected_error,
     raise_api_error,
+    resolve_spend_limit,
     sanitize_error_response,
     validate_api_url,
     validate_private_key,
@@ -103,13 +104,21 @@ class PortraitClient:
         private_key: str | None = None,
         api_url: str | None = None,
         timeout: float = 60.0,
+        max_cost_per_call: float | None = None,
     ):
         """
         Args:
             private_key: EVM wallet private key (or set BLOCKRUN_WALLET_KEY).
             api_url: API endpoint URL (default https://blockrun.ai/api).
             timeout: Per-HTTP-call timeout in seconds.
+            max_cost_per_call: Refuse to sign a payment over this many USD (also
+                BLOCKRUN_MAX_COST_PER_CALL). Default: no limit.
         """
+        # Opt-in per-call ceiling, checked before every signature
+        # (create_payment_payload). Same env var as LLMClient.
+        self._max_cost_per_call = resolve_spend_limit(
+            max_cost_per_call, "BLOCKRUN_MAX_COST_PER_CALL"
+        )
         from .wallet import load_wallet
 
         # Account rail first, and before any wallet variable is read: an API
@@ -280,6 +289,7 @@ class PortraitClient:
         extensions = payment_required.get("extensions", {})
 
         payment_payload = create_payment_payload(
+            max_cost_usd=self._max_cost_per_call,
             account=self.account,
             recipient=details["recipient"],
             amount=details["amount"],
