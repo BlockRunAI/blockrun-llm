@@ -53,6 +53,7 @@ from .jobs import absolute_poll_url
 from .poll_auth import (
     PollClock,
     is_poll_ownership_refusal,
+    payment_poll_resume_steps,
     poll_auth_headers,
     poll_job_id,
     poll_keypair_of,
@@ -800,38 +801,70 @@ def _assert_same_payment_terms(signed_payload: Any, orig_amount: Any, orig_pay_t
 # video budget. 8 matches the TS SDK (Go uses 4): proof polling needs 1 (the
 # completion payment) and at most 1 + MEDIA_POLL_MAX_RESIGNS when that payment
 # has to be retried, and a job whose proof stays refused gets 7 paid polls
-# spread across its budget (at least budget / 8 apart), enough to see a
-# finished clip without a fresh transfer every 25 seconds.
+# (8 for a job paid at submit) spread across its budget, at least budget / 8
+# apart and the last at its tail, enough to see a finished job without a fresh
+# transfer every 25 seconds.
 MAX_POLL_SIGNATURES_PER_JOB = 8
 
 
 class _PollSignatureBudget:
-    """Counts and spaces the payment signatures one media job's polls sign.
+    """Counts and schedules the payment signatures one media job's polls sign.
 
     Accounting: a payment signed while the job's state is unknown (a fallback
     paid poll, a keep-fresh re-sign, a re-sign answering a refused payment
-    poll) may use at most ``cap - 1`` signatures, at least ``spacing`` apart
-    for the scheduled ones. The last signature is held in reserve for the
-    payment that settles a clip a proof poll reported finished (its 402
-    challenge), so a job that spent every speculative slot is never stranded
-    finished and unpaid. Completion payments may use any slot up to ``cap``;
-    after that nothing more is signed for the job.
+    poll) is speculative. A job charged on completion (a video) may sign at most
+    ``cap - 1`` of those: the last signature is held in reserve for the payment
+    that settles a clip a proof poll reported finished (its 402 challenge), so
+    spending every speculative slot can never strand a finished, unpaid clip.
+    Completion payments may use any slot up to ``cap``. A job paid at submit
+    (an image, a track) has no completion payment, so there is nothing to hold
+    back: its delivery polls may use the whole cap. After ``cap`` nothing more
+    is signed for the job.
+
+    Schedule: the speculative slots left are spread evenly over the time left,
+    never closer than ``spacing`` (``max(fresh_seconds, budget / cap)``),
+    except that the last one is always kept for the budget's tail,
+    ``deadline - interval``, so a job finishing just before the deadline is
+    still seen (and, for a video, paid) by a paid poll.
     """
 
     def __init__(
-        self, budget_seconds: float, fresh_seconds: float, *, now: float, holding_one: bool
+        self,
+        budget_seconds: float,
+        fresh_seconds: float,
+        *,
+        now: float,
+        deadline: float,
+        interval: float,
+        holding_one: bool,
+        completion_reserve: bool,
     ) -> None:
         self.cap = MAX_POLL_SIGNATURES_PER_JOB
+        self.speculative_slots = self.cap - 1 if completion_reserve else self.cap
         self.spacing = max(fresh_seconds, budget_seconds / self.cap)
+        self.final_at = max(now, deadline - interval)
         self.signed = 0
-        # A job polled by payment from the start holds the submit's signature,
-        # signed just now: the first re-sign is a full spacing away. A job
-        # polled by proof holds none, and may pay its first fallback poll at once.
-        self.next_due = now + self.spacing if holding_one else now
+        self.next_due = now
+        if holding_one:
+            # Polled by payment from the start: the submit's own signature,
+            # signed just now, covers the first stretch.
+            self._schedule(now)
+        # Polled by proof: no payment is held, so the first fallback paid poll
+        # may go out as soon as a proof is refused.
+
+    def _schedule(self, now: float) -> None:
+        left = self.speculative_slots - self.signed
+        if left <= 0:
+            self.next_due = float("inf")
+            return
+        due = now + max(self.spacing, (self.final_at - now) / left)
+        if now < self.final_at < due:
+            due = self.final_at
+        self.next_due = due
 
     @property
     def speculative_spent(self) -> bool:
-        return self.signed >= self.cap - 1
+        return self.signed >= self.speculative_slots
 
     def poll_payment_due(self, now: float) -> bool:
         """A scheduled speculative payment (fallback paid poll, keep-fresh
@@ -843,7 +876,7 @@ class _PollSignatureBudget:
 
     def record_poll_payment(self, now: float) -> None:
         self.signed += 1
-        self.next_due = now + self.spacing
+        self._schedule(now)
 
     def record_completion_payment(self) -> None:
         self.signed += 1
@@ -2637,7 +2670,8 @@ class SolanaLLMClient:
 
         A poll that refuses the proof as "no such job", or answers it with any
         other 402 (a batch-billed image job), is also polled the old way: by a
-        payment signed for that poll, at least ``budget / 8`` apart, with the
+        payment signed for that poll, at least ``budget / 8`` apart and the last
+        kept for the budget's tail (``deadline - interval``), with the
         free proof retried between them; a proof that is answered again ends
         the paid polling.
 
@@ -2645,11 +2679,13 @@ class SolanaLLMClient:
         payment throughout, the payment re-signed at the same spacing.
 
         Every payment the polls sign is pinned to the submit's amount and payee
-        and counted: at most ``MAX_POLL_SIGNATURES_PER_JOB`` per job, one of
-        them held back for the payment that settles a finished clip (see
+        and counted: at most ``MAX_POLL_SIGNATURES_PER_JOB`` per job; a video
+        holds one back for the payment that settles a finished clip, a job paid
+        at submit has no such payment and may use them all (see
         :class:`_PollSignatureBudget`). Once the job cannot be followed any
         further, the error carries its id, ``poll_url`` and the exact steps to
-        fetch it by hand.
+        fetch it by hand: the proof, or, when the gateway refused the proof for
+        this job, a payment poll for the submit's exact terms.
 
         ``submit_headers`` are the paid submit's response headers: their
         ``Date`` dates the first proof.
@@ -2723,9 +2759,17 @@ class SolanaLLMClient:
         last_status = submit_data.get("status", "queued")
         resigns_left = max_resigns
         # Every payment this job's polls sign is counted, spaced and capped
-        # (MAX_POLL_SIGNATURES_PER_JOB), one held back for a finished clip.
+        # (MAX_POLL_SIGNATURES_PER_JOB); a video holds one back for its finished
+        # clip, a job paid at submit has no completion payment to hold one for.
         signatures = _PollSignatureBudget(
-            budget, self.MEDIA_RESIGN_FRESH_SECONDS, now=started, holding_one=not proofs
+            budget,
+            self.MEDIA_RESIGN_FRESH_SECONDS,
+            now=started,
+            deadline=deadline,
+            interval=interval,
+            holding_one=not proofs,
+            # A job paid at submit has no completion payment to hold one back for.
+            completion_reserve=not settled_at_submit,
         )
         # When the payment on poll_headers was signed (the submit's: just now).
         payment_signed_at = started
@@ -2788,9 +2832,17 @@ class SolanaLLMClient:
             }
 
         def _resume_steps() -> str:
-            if poll_kind is not None and not account_job:
-                return poll_resume_steps(poll_kind, poll_job, poll_url)
-            return f"To resume job {job_id}: GET {poll_url} with the same credentials."
+            if account_job or poll_kind is None:
+                return f"To resume job {job_id}: GET {poll_url} with the same credentials."
+            if proof_refused:
+                # The gateway refused the proof for this job (not a clock it
+                # could be corrected for: a refusal whose Date moved the clock
+                # is retried first), so offering it back would not work.
+                return payment_poll_resume_steps(
+                    poll_kind, poll_job, poll_url, orig_amount, orig_pay_to
+                )
+            # The proof was answered, or never tried: it is the free way back.
+            return poll_resume_steps(poll_kind, poll_job, poll_url)
 
         def _unfinished_error(headline: str) -> APIError:
             """The job is still claimable but this call stops following it:
@@ -2910,7 +2962,9 @@ class SolanaLLMClient:
                     # completed poll settles; in-progress polls only verify. The
                     # re-signs are spaced (budget / cap) and capped, and a payment
                     # older than MEDIA_RESIGN_FRESH_SECONDS is not sent: the poll
-                    # waits for the next re-sign instead. Gated on max_resigns.
+                    # waits for the next re-sign instead (the last re-sign is kept
+                    # for the budget's tail, so this only stops early when a refused
+                    # payment used it up). Gated on max_resigns.
                     if max_resigns > 0 and payment_required is not None:
                         if signatures.poll_payment_due(now):
                             fresh = _sign_poll_payment()
@@ -2921,10 +2975,10 @@ class SolanaLLMClient:
                         elif now - payment_signed_at >= self.MEDIA_RESIGN_FRESH_SECONDS:
                             if signatures.speculative_spent:
                                 raise _unfinished_error(
-                                    f"{label} stopped polling job {job_id} after signing "
-                                    f"{signatures.signed} payments on its polls (at most "
-                                    f"{signatures.cap} per job, one held back for the "
-                                    f"finished clip; last status: {last_status})."
+                                    f"{label} stopped polling job {job_id}: it signed "
+                                    f"{signatures.signed} payments on its polls, the most "
+                                    f"it may sign before the job finishes (last status: "
+                                    f"{last_status})."
                                 )
                             next_wait = max(0.0, signatures.next_due - now)
                             continue
@@ -2936,6 +2990,15 @@ class SolanaLLMClient:
                 poll_resp = self._client.get(poll_url, headers=request_headers, timeout=eff_timeout)
             except httpx.TransportError as exc:
                 if not sending_paid_completion:
+                    if (
+                        not proof_request
+                        and "PAYMENT-SIGNATURE" in request_headers
+                        and not settled_at_submit
+                    ):
+                        # A paid poll of a video may have landed on the finished
+                        # clip and settled it, with only the answer lost: the
+                        # wrapper tags the error so nothing buys the job again.
+                        state.completion_sent = True
                     raise
                 # The payment may have reached the gateway and settled, with
                 # only the answer lost. The next ownership poll reads the job's
@@ -6576,9 +6639,17 @@ class AsyncSolanaLLMClient:
         last_status = submit_data.get("status", "queued")
         resigns_left = max_resigns
         # Every payment this job's polls sign is counted, spaced and capped
-        # (MAX_POLL_SIGNATURES_PER_JOB), one held back for a finished clip.
+        # (MAX_POLL_SIGNATURES_PER_JOB); a video holds one back for its finished
+        # clip, a job paid at submit has no completion payment to hold one for.
         signatures = _PollSignatureBudget(
-            budget, SolanaLLMClient.MEDIA_RESIGN_FRESH_SECONDS, now=started, holding_one=not proofs
+            budget,
+            SolanaLLMClient.MEDIA_RESIGN_FRESH_SECONDS,
+            now=started,
+            deadline=deadline,
+            interval=interval,
+            holding_one=not proofs,
+            # A job paid at submit has no completion payment to hold one back for.
+            completion_reserve=not settled_at_submit,
         )
         # When the payment on poll_headers was signed (the submit's: just now).
         payment_signed_at = started
@@ -6641,9 +6712,17 @@ class AsyncSolanaLLMClient:
             }
 
         def _resume_steps() -> str:
-            if poll_kind is not None and not account_job:
-                return poll_resume_steps(poll_kind, poll_job, poll_url)
-            return f"To resume job {job_id}: GET {poll_url} with the same credentials."
+            if account_job or poll_kind is None:
+                return f"To resume job {job_id}: GET {poll_url} with the same credentials."
+            if proof_refused:
+                # The gateway refused the proof for this job (not a clock it
+                # could be corrected for: a refusal whose Date moved the clock
+                # is retried first), so offering it back would not work.
+                return payment_poll_resume_steps(
+                    poll_kind, poll_job, poll_url, orig_amount, orig_pay_to
+                )
+            # The proof was answered, or never tried: it is the free way back.
+            return poll_resume_steps(poll_kind, poll_job, poll_url)
 
         def _unfinished_error(headline: str) -> APIError:
             """The job is still claimable but this call stops following it:
@@ -6763,7 +6842,9 @@ class AsyncSolanaLLMClient:
                     # completed poll settles; in-progress polls only verify. The
                     # re-signs are spaced (budget / cap) and capped, and a payment
                     # older than MEDIA_RESIGN_FRESH_SECONDS is not sent: the poll
-                    # waits for the next re-sign instead. Gated on max_resigns.
+                    # waits for the next re-sign instead (the last re-sign is kept
+                    # for the budget's tail, so this only stops early when a refused
+                    # payment used it up). Gated on max_resigns.
                     if max_resigns > 0 and payment_required is not None:
                         if signatures.poll_payment_due(now):
                             fresh = await _sign_poll_payment()
@@ -6774,10 +6855,10 @@ class AsyncSolanaLLMClient:
                         elif now - payment_signed_at >= SolanaLLMClient.MEDIA_RESIGN_FRESH_SECONDS:
                             if signatures.speculative_spent:
                                 raise _unfinished_error(
-                                    f"{label} stopped polling job {job_id} after signing "
-                                    f"{signatures.signed} payments on its polls (at most "
-                                    f"{signatures.cap} per job, one held back for the "
-                                    f"finished clip; last status: {last_status})."
+                                    f"{label} stopped polling job {job_id}: it signed "
+                                    f"{signatures.signed} payments on its polls, the most "
+                                    f"it may sign before the job finishes (last status: "
+                                    f"{last_status})."
                                 )
                             next_wait = max(0.0, signatures.next_due - now)
                             continue
@@ -6791,6 +6872,15 @@ class AsyncSolanaLLMClient:
                 )
             except httpx.TransportError as exc:
                 if not sending_paid_completion:
+                    if (
+                        not proof_request
+                        and "PAYMENT-SIGNATURE" in request_headers
+                        and not settled_at_submit
+                    ):
+                        # A paid poll of a video may have landed on the finished
+                        # clip and settled it, with only the answer lost: the
+                        # wrapper tags the error so nothing buys the job again.
+                        state.completion_sent = True
                     raise
                 # The payment may have reached the gateway and settled, with
                 # only the answer lost. The next ownership poll reads the job's

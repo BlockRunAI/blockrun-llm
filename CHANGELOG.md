@@ -41,11 +41,16 @@ All notable changes to blockrun-llm will be documented in this file.
   - every payment signed on a job's polls counts against
     `MAX_POLL_SIGNATURES_PER_JOB` (8): the fallback payment, the keep-fresh
     re-signs, the re-signs answering a refused payment poll, and the
-    payment(s) that settle a finished clip. One is held back for that last
-    payment, so a finished clip is never left unpaid because the cap was spent;
-  - paid polls are spaced at least `max(MEDIA_RESIGN_FRESH_SECONDS, budget / 8)`
-    apart, and the free proof is retried between them; a proof that is answered
-    again ends the paid polling;
+    payment(s) that settle a finished clip. A video holds one back for that
+    last payment, so a finished clip is never left unpaid because the cap was
+    spent; an image or track was paid at submit, has no such payment, and may
+    use all 8 to collect its result;
+  - paid polls are spread over the time left, at least
+    `max(MEDIA_RESIGN_FRESH_SECONDS, budget / 8)` apart, with the last kept for
+    the budget's final poll (deadline minus the poll interval), so a job that
+    finishes just before the deadline is still collected; the free proof is
+    retried between them, and a proof that is answered again ends the paid
+    polling;
   - every poll payment is pinned to the submit's amount and payee (the
     fallback and keep-fresh re-signs were not checked before);
   - proofs are dated on the gateway's clock, read from the `Date` header of the
@@ -54,11 +59,16 @@ All notable changes to blockrun-llm will be documented in this file.
     that is minutes off no longer pushes a job onto paid polling. A refusal
     whose `Date` moves the clock re-sends the proof at once;
   - once the cap is spent the client keeps sending free proofs until the
-    deadline, then fails with the job id, `poll_url` and the exact proof to
-    fetch the job by hand (`poll_auth.poll_resume_steps`), also in the error's
-    `response` as `job_id` and `resume`.
+    deadline, then fails with the job id, `poll_url` and the exact steps to
+    fetch the job by hand, also in the error's `response` as `job_id` and
+    `resume`: the proof (`poll_auth.poll_resume_steps`), or, when the gateway
+    refused the proof for this job, a payment poll for the submit's exact
+    terms (`poll_auth.payment_poll_resume_steps`);
+  - a paid video poll whose answer is lost in transit may have settled the
+    clip: the error is now tagged as possibly charged, so no fallback buys the
+    job again.
   A signer that exposes no keypair (polled by payment throughout) gets the same
-  cap and spacing, and no longer sends a payment older than
+  cap and schedule, and no longer sends a payment older than
   `MEDIA_RESIGN_FRESH_SECONDS`: it waits for the next re-sign instead.
 
 Reported in an outside threat model (source review).

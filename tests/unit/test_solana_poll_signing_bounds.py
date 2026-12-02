@@ -336,18 +336,39 @@ async def test_the_cap_exhausted_failure_says_how_to_resume(
     message = str(info.value)
     assert JOB in message
     assert POLL_URL in message
-    # The exact proof to fetch the job by hand.
-    for header in ("x-poll-wallet", "x-poll-timestamp", "x-poll-signature"):
-        assert header in message
-    assert f"blockrun-poll:v1:video:{JOB}:<unix seconds>" in message
-    assert "pay it once" in message
+    # The gateway refused the proof for this job, so the way back is a payment
+    # poll: the exact terms to sign, not the proof that was just refused.
+    resume = info.value.response["resume"]
+    assert resume in message
+    assert "PAYMENT-SIGNATURE" in resume and "same wallet" in resume
+    assert "1000000" in resume and "TREASURY" in resume
+    assert "x-poll-signature" not in resume
     # Machine-readable, too.
     assert info.value.response["id"] == JOB
     assert info.value.response["job_id"] == JOB
     assert info.value.response["poll_url"] == POLL_URL
-    assert "blockrun-poll:v1:video" in info.value.response["resume"]
     # Nothing was charged: no payment reached a finished job.
     assert "no payment was taken" in message
+
+
+@both
+async def test_a_job_whose_proof_was_answered_resumes_with_the_proof(
+    virtual_clock: VirtualClock, use_async: bool
+) -> None:
+    # The proof works; the job just outlives the budget. The exact proof to
+    # fetch it by hand is the way back.
+    client, _gw, signer = _setup(virtual_clock, use_async=use_async)
+
+    with pytest.raises(APIError) as info:
+        await _video(client, use_async)
+
+    assert signer.poll_signatures == []
+    resume = info.value.response["resume"]
+    assert JOB in resume and POLL_URL in resume
+    for header in ("x-poll-wallet", "x-poll-timestamp", "x-poll-signature"):
+        assert header in resume
+    assert f"blockrun-poll:v1:video:{JOB}:<unix seconds>" in resume
+    assert "pay it once" in resume
 
 
 # ---------------------------------------------------------------------------
@@ -486,25 +507,217 @@ async def test_without_a_poll_keypair_payment_polls_stay_fresh_and_within_the_ca
     assert all(b - a >= SPACING - 1e-6 for a, b in zip(times, times[1:]))
 
 
+def test_the_completion_reserve_exists_only_where_a_completion_is_paid() -> None:
+    from blockrun_llm.solana_client import _PollSignatureBudget
+
+    # A video is charged on completion: speculative payments stop one short of
+    # the cap, and the last signature still pays the finished clip.
+    video = _PollSignatureBudget(
+        900.0,
+        25.0,
+        now=0.0,
+        deadline=900.0,
+        interval=5.0,
+        holding_one=False,
+        completion_reserve=True,
+    )
+    for _ in range(CAP - 1):
+        assert not video.speculative_spent
+        video.record_poll_payment(0.0)
+    assert video.speculative_spent and not video.poll_payment_due(1e9)
+    assert video.completion_allowed()
+    video.record_completion_payment()
+    assert not video.completion_allowed()
+
+    # An image or track was paid at submit: no completion payment exists, so
+    # its delivery polls may use the whole cap.
+    image = _PollSignatureBudget(
+        300.0,
+        25.0,
+        now=0.0,
+        deadline=300.0,
+        interval=5.0,
+        holding_one=False,
+        completion_reserve=False,
+    )
+    for _ in range(CAP):
+        assert not image.speculative_spent
+        image.record_poll_payment(0.0)
+    assert image.speculative_spent
+
+
 @both
-async def test_a_finished_clip_is_never_stranded_by_the_cap(
+async def test_a_refused_proof_video_finishing_in_the_budgets_tail_is_delivered(
     virtual_clock: VirtualClock, use_async: bool
 ) -> None:
-    # The proof stays refused long enough to spend every fallback slot, then is
-    # answered once the clip is ready: the signature held in reserve pays it.
-    # (Paid polls land near 10, 125, 240, 355, 470, 585 and 700s: the job is
-    # still pending at the seventh.)
+    # The last fallback payment is kept for the budget's tail (deadline -
+    # interval), so a clip finishing at 880s of 900 is still collected.
     client, gw, signer = _setup(
-        virtual_clock, use_async=use_async, proofs_from=780.0, complete_at=720.0
+        virtual_clock, use_async=use_async, proofs_from=math.inf, complete_at=880.0
     )
 
     data = await _video(client, use_async)
 
     assert data["data"][0]["url"] == "https://cdn/v.mp4"
-    assert len(signer.poll_signatures) == CAP
-    assert signer.poll_signatures[-1][2] == "completion-challenge"
+    assert len(signer.poll_signatures) <= CAP - 1
     assert gw.settled_by == signer.poll_signatures[-1][0]
-    assert client._session_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Images and music: paid at submit, so there is no completion payment
+# ---------------------------------------------------------------------------
+
+IMAGE_JOB = "img_1"
+IMAGE_POLL_PATH = "/api/v1/images/generations/img_1"
+IMAGE_BUDGET = 300.0
+_IMAGE_DONE = {"status": "completed", "created": 1, "data": [{"url": "https://cdn/i.png"}]}
+
+
+class SolImageGateway:
+    """sol's image poll route on the virtual clock: the job was paid at POST; a
+    proof is refused ("Job not found") unless ``proofs_ok``; a payment-signed
+    poll is only verified (refused once older than ``stale_after_s``) and
+    returns the image once the job is done."""
+
+    def __init__(
+        self,
+        clock: VirtualClock,
+        signer: Signer,
+        *,
+        complete_at: float,
+        proofs_ok: bool = False,
+        stale_after_s: float | None = 60.0,
+    ) -> None:
+        self.clock = clock
+        self.signer = signer
+        self.complete_at = complete_at
+        self.proofs_ok = proofs_ok
+        self.stale_after_s = stale_after_s
+        self.paid_polls: list[tuple[float, str]] = []
+        self.proof_polls: list[float] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        now = self.clock.elapsed
+        sig = request.headers.get("PAYMENT-SIGNATURE")
+        if request.method == "POST":
+            if sig is None:
+                return _json(
+                    402, {"error": "Payment Required"}, {"payment-required": "submit-challenge"}
+                )
+            return _json(
+                202,
+                {"id": IMAGE_JOB, "poll_url": IMAGE_POLL_PATH, "status": "queued"},
+                {"x-payment-receipt": "SUBMIT_TX"},
+            )
+        if sig is not None:
+            self.paid_polls.append((now, sig))
+            if (
+                self.stale_after_s is not None
+                and now - self.signer.signed_at(sig) > self.stale_after_s
+            ):
+                return _json(402, {"error": "Payment verification failed"}, {})
+        elif "x-poll-signature" in request.headers:
+            self.proof_polls.append(now)
+            if not self.proofs_ok:
+                return _json(404, {"error": "Job not found"}, {})
+        else:
+            return _json(402, {"error": "Payment Required"}, {"payment-required": "bare-challenge"})
+        if now < self.complete_at:
+            return _json(202, {"status": "in_progress"}, {})
+        return _json(200, dict(_IMAGE_DONE), {})
+
+
+async def _image(client: Any, use_async: bool) -> dict[str, Any]:
+    kw: dict[str, Any] = {
+        "poll_budget_seconds": IMAGE_BUDGET,
+        "poll_interval_seconds": INTERVAL,
+        "max_resigns": 2,
+        "label": "Image",
+        "settled_at_submit": True,
+    }
+    body = {"model": "openai/gpt-image-2", "prompt": "a cat"}
+    if not use_async:
+        result: dict[str, Any] = client._request_image_with_payment(
+            "/v1/images/generations", body, **kw
+        )
+        return result
+    try:
+        return await client._request_image_with_payment("/v1/images/generations", body, **kw)
+    finally:
+        await client._client.aclose()
+
+
+@both
+@pytest.mark.parametrize("finishes_at", [255.0, 270.0, 290.0])
+async def test_a_refused_proof_image_finishing_in_the_budgets_tail_is_delivered(
+    virtual_clock: VirtualClock, use_async: bool, finishes_at: float
+) -> None:
+    # The image was paid at POST and its proof is refused: delivery depends on
+    # the paid polls alone. They may use the whole cap (there is no completion
+    # payment to hold one back for), and the last lands at deadline - interval.
+    kp = Keypair()
+    signer = Signer(virtual_clock)
+    gw = SolImageGateway(virtual_clock, signer, complete_at=finishes_at)
+    client = _client(gw, signer, keypair=kp, use_async=use_async)
+
+    data = await _image(client, use_async)
+
+    assert data["data"][0]["url"] == "https://cdn/i.png"
+    assert len(signer.poll_signatures) <= CAP
+    assert gw.proof_polls  # the proof was tried
+    assert client._session_calls == 1  # the POST, booked once
+
+
+@both
+@pytest.mark.parametrize(
+    ("kind", "finishes_at"), [("image", 290.0), ("video", 880.0)], ids=["image", "video"]
+)
+async def test_without_a_poll_keypair_a_job_finishing_in_the_tail_is_delivered(
+    virtual_clock: VirtualClock, use_async: bool, kind: str, finishes_at: float
+) -> None:
+    # Polled by payment throughout: the re-signs are spread to the deadline
+    # instead of running out (and giving up) a fifth of the budget early.
+    signer = Signer(virtual_clock)
+    if kind == "image":
+        gw: Any = SolImageGateway(virtual_clock, signer, complete_at=finishes_at)
+        client = _client(gw, signer, keypair=None, use_async=use_async)
+        data = await _image(client, use_async)
+        assert data["data"][0]["url"] == "https://cdn/i.png"
+        assert len(signer.poll_signatures) <= CAP
+    else:
+        gw = SolVideoGateway(
+            virtual_clock, signer, "unused", complete_at=finishes_at, stale_after_s=60.0
+        )
+        client = _client(gw, signer, keypair=None, use_async=use_async)
+        data = await _video(client, use_async)
+        assert data["data"][0]["url"] == "https://cdn/v.mp4"
+        assert len(signer.poll_signatures) <= CAP - 1
+    # No poll ever carried a payment old enough to be refused.
+    assert all(t - signer.signed_at(s) <= 60.0 for t, s in gw.paid_polls)
+
+
+@both
+async def test_a_lost_answer_to_a_paid_fallback_poll_is_tagged_possibly_charged(
+    virtual_clock: VirtualClock, use_async: bool
+) -> None:
+    # A paid video poll may land on the finished clip and settle it; if its
+    # answer is lost, no caller may treat the call as unpaid and buy another.
+    client, gw, _signer = _setup(
+        virtual_clock, use_async=use_async, proofs_from=math.inf, complete_at=0.0
+    )
+
+    def lose_paid_polls(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and "PAYMENT-SIGNATURE" in request.headers:
+            raise httpx.ReadTimeout("answer lost", request=request)
+        return gw(request)
+
+    transport = httpx.MockTransport(lose_paid_polls)
+    client._client = (httpx.AsyncClient if use_async else httpx.Client)(transport=transport)
+
+    with pytest.raises(httpx.ReadTimeout) as info:
+        await _video(client, use_async)
+
+    assert getattr(info.value, "blockrun_payment_settled", False)
 
 
 # ---------------------------------------------------------------------------

@@ -168,6 +168,35 @@ def poll_resume_steps(kind: PollKind, job_id: str, poll_url: str) -> str:
     return steps
 
 
+def payment_poll_resume_steps(
+    kind: PollKind, job_id: str, poll_url: str, amount: Any = None, pay_to: Any = None
+) -> str:
+    """How to fetch a job by hand when the gateway refused the ownership proof
+    for it: poll by payment instead, for exactly the submit's terms."""
+    terms = (
+        f"for the submit's amount ({amount} USDC base units) to {pay_to}"
+        if amount is not None and pay_to is not None
+        else "for the same amount and payee as the submit"
+    )
+    steps = (
+        f"To resume job {job_id}: the gateway refused the {POLL_WALLET_HEADER} ownership "
+        f"proof for it, so poll by payment. GET {poll_url} with no headers to get its 402 "
+        f"challenge, then GET it again with a PAYMENT-SIGNATURE header holding a fresh x402 "
+        f"payment signed by the same wallet {terms}; refuse a challenge with other terms."
+    )
+    if kind == "video":
+        steps += (
+            " While the job is pending that payment is only verified; once the clip is "
+            "ready the poll settles it, once, and returns the clip."
+        )
+    else:
+        steps += (
+            " The job was paid at submit: that payment is only verified, to show the job "
+            "is yours."
+        )
+    return steps + ' Repeat until it answers status "completed" or "failed".'
+
+
 def is_poll_ownership_refusal(kind: PollKind, status_code: int, body: Any) -> bool:
     """True when a poll carrying x-poll-* got the route's "no such job" answer."""
     expected_status, expected_error = _REFUSAL_BY_KIND[kind]
@@ -198,6 +227,7 @@ __all__ = [
     "PollClock",
     "PollKind",
     "is_poll_ownership_refusal",
+    "payment_poll_resume_steps",
     "poll_auth_headers",
     "poll_auth_message",
     "poll_job_id",
