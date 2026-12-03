@@ -45,6 +45,8 @@ IMAGE_TARGETS: list[dict[str, Any]] = [
 MUSIC_TARGETS: list[str] = [
     "minimax/music-2.5+",
     "minimax/music-2.5",
+    "google/lyria-3.5",
+    "google/lyria-3-clip",
 ]
 
 IMAGE_PROMPT = "a single red apple on a plain white background, photographic"

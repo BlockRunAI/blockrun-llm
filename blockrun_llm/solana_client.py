@@ -3542,8 +3542,11 @@ class SolanaLLMClient:
     ) -> MusicResponse:
         """Generate a music track from a text prompt (Solana payment).
 
-        Mirrors ``MusicClient.generate`` on Base. Takes 1-3 minutes; the
-        returned CDN URL is valid ~24h. Default model ``minimax/music-2.5+``.
+        Mirrors ``MusicClient.generate`` on Base. The returned CDN URL is
+        valid ~24h. ``model`` is ``minimax/music-2.5+`` (default, ~3 min song,
+        takes 1-3 minutes), ``google/lyria-3.5`` (songs up to a few minutes,
+        ~15-60s, returns timestamped lyrics) or ``google/lyria-3-clip``
+        (always 30 seconds, ~15s).
         """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
@@ -5983,7 +5986,11 @@ class AsyncSolanaLLMClient:
         lyrics: str | None = None,
         timeout: float | None = None,
     ) -> MusicResponse:
-        """Generate a music track (Solana payment)."""
+        """Generate a music track (Solana payment).
+
+        ``model``: ``minimax/music-2.5+`` (default), ``google/lyria-3.5`` or
+        ``google/lyria-3-clip``. See ``SolanaLLMClient.music``.
+        """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
         body: dict[str, Any] = {
