@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.26.1 — 2026-12-04
+
 ### Docs
 - Music: `MusicClient.generate` and `SolanaLLMClient.music` (sync and async)
   document `elevenlabs/music-v2.5`, live on Base, Solana and the account
