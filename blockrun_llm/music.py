@@ -57,6 +57,7 @@ from .validation import (
     resolve_spend_limit,
     sanitize_error_response,
     validate_api_url,
+    validate_music_duration_seconds,
     validate_private_key,
 )
 from .x402 import create_payment_payload, extract_payment_details, parse_payment_required
@@ -153,6 +154,7 @@ class MusicClient:
         model: str | None = None,
         instrumental: bool = True,
         lyrics: str | None = None,
+        duration_seconds: int | None = None,
     ) -> MusicResponse:
         """
         Generate a music track from a text prompt.
@@ -176,12 +178,17 @@ class MusicClient:
                    APIError (400 content_policy_violation) and is not charged.
             instrumental: Generate without vocals (default: True)
             lyrics: Custom lyrics — cannot be used with instrumental=True
+            duration_seconds: Target length in seconds (int, 5-240), sent only
+                when given. Only "google/lyria-3.5" follows it, approximately;
+                the clip is always 30s and MiniMax always ~3 min. The price
+                per track does not change.
 
         Returns:
             MusicResponse with track URL, duration, and optional lyrics
 
         Raises:
-            ValueError: If both instrumental=True and lyrics are provided
+            ValueError: If both instrumental=True and lyrics are provided, or
+                duration_seconds is not an int in 5-240
             PaymentError: If wallet has insufficient balance
             APIError: If the API returns an error
 
@@ -197,6 +204,7 @@ class MusicClient:
         """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
+        validate_music_duration_seconds(duration_seconds)
 
         body: dict[str, Any] = {
             "model": model or self.DEFAULT_MODEL,
@@ -205,6 +213,8 @@ class MusicClient:
         }
         if lyrics and lyrics.strip():
             body["lyrics"] = lyrics.strip()
+        if duration_seconds is not None:
+            body["duration_seconds"] = duration_seconds
 
         return self._request_with_payment("/v1/audio/generations", body)
 

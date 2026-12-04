@@ -4,12 +4,19 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+### Added
+- Music: `MusicClient.generate` and `SolanaLLMClient.music` (sync and async)
+  take an optional `duration_seconds` (int, 5-240), sent as
+  `duration_seconds` only when given. `google/lyria-3.5` follows it
+  approximately; the clip is always 30s and MiniMax always ~3 min. A value
+  outside 5-240, or not an int, raises `ValueError` before any request.
+
 ### Docs
 - Music: `MusicClient.generate` and `SolanaLLMClient.music` document the two
   Google Lyria models now served on `/v1/audio/generations`:
   `google/lyria-3.5` and `google/lyria-3-clip` (always 30 seconds), next to
   `minimax/music-2.5+`, which stays the default. The model id already passed
-  through, so no code changed. The stale `$0.1575/track` in the module
+  through. The stale `$0.1575/track` in the module
   docstring now points at https://blockrun.ai/pricing.
   `examples/sweep_all_media_models.py` sweeps both Lyria models.
 

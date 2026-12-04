@@ -148,6 +148,21 @@ class TestMediaDispatch:
         assert sent["model"] == "minimax/music-2.5+"
         assert sent["instrumental"] is True
 
+    def test_music_duration_seconds_is_sent_only_when_given(self) -> None:
+        import json
+
+        calls: list[httpx.Request] = []
+        client = _make_client(_paid_flow(calls, _MUSIC_OK))
+        client.music("indie pop", model="google/lyria-3.5", duration_seconds=90)
+        sent = json.loads(calls[-1].content)
+        assert sent["model"] == "google/lyria-3.5"
+        assert sent["duration_seconds"] == 90
+
+        calls.clear()
+        client = _make_client(_paid_flow(calls, _MUSIC_OK))
+        client.music("jingle", model="google/lyria-3-clip")
+        assert "duration_seconds" not in json.loads(calls[-1].content)
+
     def test_speech_body_and_response(self) -> None:
         import json
 
@@ -189,6 +204,12 @@ class TestLocalValidation:
         client = _make_client(lambda r: httpx.Response(500))  # never reached
         with pytest.raises(ValueError, match="lyrics"):
             client.music("pop", instrumental=True, lyrics="la la la")
+
+    @pytest.mark.parametrize("bad", [4, 241, 30.5, True])
+    def test_music_duration_seconds_out_of_range_rejected(self, bad: object) -> None:
+        client = _make_client(lambda r: httpx.Response(500))  # never reached
+        with pytest.raises(ValueError, match="duration_seconds"):
+            client.music("pop", duration_seconds=bad)  # type: ignore[arg-type]
 
     def test_video_mutually_exclusive_image_and_face(self) -> None:
         client = _make_client(lambda r: httpx.Response(500))
@@ -1146,6 +1167,19 @@ class TestSolanaAccountRailAudio:
             assert len(posts) == 1
             assert len(polls) == 2
             assert all("PAYMENT-SIGNATURE" not in r.headers for r in posts + polls)
+        finally:
+            await client._client.aclose()
+
+    async def test_async_music_sends_duration_seconds(self) -> None:
+        posts: list[httpx.Request] = []
+        polls: list[httpx.Request] = []
+        client = _async_account_client(_audio_account_handler(posts, polls))
+        try:
+            await client.music("indie pop", model="google/lyria-3.5", duration_seconds=60)
+            assert json.loads(posts[0].content)["duration_seconds"] == 60
+            with pytest.raises(ValueError, match="duration_seconds"):
+                await client.music("indie pop", duration_seconds=300)
+            assert len(posts) == 1
         finally:
             await client._client.aclose()
 
