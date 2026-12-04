@@ -553,6 +553,101 @@ class APIError(BlockrunError):
         return value if value >= 0 else None
 
 
+class StreamError(APIError):
+    """A stream that failed AFTER the 200 went out.
+
+    Once the gateway has sent ``200 text/event-stream`` it cannot change the
+    status, so a failure mid-answer arrives as one last SSE frame and then
+    ``[DONE]``. That frame used to be read as ordinary output, so the caller got
+    ``"...partial answer\\n\\n[Error: The upstream provider failed ...]"`` back
+    as if the model had said it, and the paid call's archive recorded the error
+    text as the answer.
+
+    The frame is recognised by either marker (see :func:`stream_failure`):
+
+    - ``error``: the OpenAI error object (``message``, ``type``, ``code``). Sol
+      sends it since 2026-11-22. This is what the OpenAI SDKs raise on too.
+    - ``model == "error"``: every gateway's failure frame has carried it from
+      the start, including those that send no ``error`` object yet.
+
+    ``status_code`` is the HTTP status the stream really had (200); the gateway
+    classifies the failure in ``code`` (``deadline``, ``stall``,
+    ``rate_limited``, ``upstream_error``, ``upstream_rejected``,
+    ``settlement_failed``) and ``error_type``. Text the model produced before
+    the failure is on ``partial_content`` (filled in by the paid stream's
+    archive; the chunks were also yielded as they came). ``cost_usd`` is what
+    the call was booked at: a failed paid stream may still have been charged.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: Optional[str] = None,
+        error_type: Optional[str] = None,
+        frame: Optional[dict] = None,
+    ):
+        self.code = code
+        self.error_type = error_type
+        self.frame = frame
+        self.partial_content: str = ""
+        self.cost_usd: Optional[float] = None
+        super().__init__(message, 200, frame)
+
+    @classmethod
+    def _with_upstream(cls, message: str, response: Optional[dict]) -> str:
+        # The message IS the gateway's explanation; the frame holds nothing more.
+        return message
+
+
+_ERROR_FRAME_PREFIX = "[Error:"
+
+
+def _frame_text(chunk: dict) -> Optional[str]:
+    """The ``[Error: ...]`` text a legacy failure frame carries in its content."""
+    choices = chunk.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    delta = first.get("delta") if isinstance(first, dict) else None
+    content = delta.get("content") if isinstance(delta, dict) else None
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    if text.startswith(_ERROR_FRAME_PREFIX) and text.endswith("]"):
+        text = text[len(_ERROR_FRAME_PREFIX) : -1].strip()
+    return text or None
+
+
+def stream_failure(chunk: Any) -> Optional[StreamError]:
+    """The :class:`StreamError` a decoded SSE frame stands for, or ``None``.
+
+    A real model is never called ``"error"``, so ``model == "error"`` alone is
+    enough to know the frame is the gateway's, even without an ``error``
+    object. An ``error`` that is not an object (a bare string) still counts.
+    """
+    if not isinstance(chunk, dict):
+        return None
+    err = chunk.get("error")
+    if isinstance(err, dict):
+        message = err.get("message")
+        if not isinstance(message, str) or not message.strip():
+            message = _frame_text(chunk) or "The stream failed"
+        code = err.get("code")
+        etype = err.get("type")
+        return StreamError(
+            message.strip(),
+            code=code if isinstance(code, str) else None,
+            error_type=etype if isinstance(etype, str) else None,
+            frame=chunk,
+        )
+    if isinstance(err, str) and err.strip():
+        return StreamError(err.strip(), frame=chunk)
+    if chunk.get("model") == "error":
+        return StreamError(_frame_text(chunk) or "The stream failed", frame=chunk)
+    return None
+
+
 def retry_after_of(response: Any) -> Optional[str]:
     """Read ``Retry-After`` off a response, tolerating one that has no headers.
 

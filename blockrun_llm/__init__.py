@@ -164,6 +164,7 @@ from .types import (
     # Speech (TTS / sound effects) types
     SpeechResponse,
     SpendLimitError,
+    StreamError,
     SymbolListResponse,
     VideoClip,
     VideoModel,
@@ -278,6 +279,7 @@ __all__ = [
     "SpeechClient",
     "SpeechResponse",
     "SpendLimitError",
+    "StreamError",
     "SurfClient",
     "SymbolListResponse",
     # Per-transaction log (opt-in, project-local ./log/)

@@ -105,6 +105,7 @@ from .types import (
     SmartChatCompletionResponse,
     SmartChatResponse,
     SpeechResponse,
+    StreamError,
     SymbolListResponse,
     VideoResponse,
     chunk_meta,
@@ -112,6 +113,7 @@ from .types import (
     retry_after_of,
     stream_choice_content,
     stream_choice_finish_reason,
+    stream_failure,
 )
 from .validation import (
     build_payment_rejected_error,
@@ -1761,27 +1763,34 @@ class SolanaLLMClient:
         finish_reason: str | None = None
         usage_dict: dict[str, Any] | None = None
 
-        for chunk in self._iter_sse_chunks(response):
-            if chunk.choices:
-                choice = chunk.choices[0]
-                content = stream_choice_content(choice)
-                if content:
-                    content_parts.append(content)
-                fr = stream_choice_finish_reason(choice)
-                if fr:
-                    finish_reason = fr
-            if assembled_id is None:
-                _id, _model, _created = chunk_meta(chunk)
-                if _id:
-                    assembled_id = _id
-                    assembled_model = _model
-                    assembled_created = _created
-            _usage = chunk_usage_dict(chunk)
-            if _usage is not None:
-                usage_dict = _usage
-            # Race-free per-call x402 charge — see LLMClient._iter_and_archive.
-            chunk.cost_usd = cost_usd
-            yield chunk
+        failure: StreamError | None = None
+        try:
+            for chunk in self._iter_sse_chunks(response):
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    content = stream_choice_content(choice)
+                    if content:
+                        content_parts.append(content)
+                    fr = stream_choice_finish_reason(choice)
+                    if fr:
+                        finish_reason = fr
+                if assembled_id is None:
+                    _id, _model, _created = chunk_meta(chunk)
+                    if _id:
+                        assembled_id = _id
+                        assembled_model = _model
+                        assembled_created = _created
+                _usage = chunk_usage_dict(chunk)
+                if _usage is not None:
+                    usage_dict = _usage
+                # Race-free per-call x402 charge — see LLMClient._iter_and_archive.
+                chunk.cost_usd = cost_usd
+                yield chunk
+        except StreamError as exc:
+            # Archive what was paid for, then raise: the ledger row must not
+            # depend on the stream having succeeded.
+            failure = exc
+            finish_reason = "error"
 
         if cost_usd > 0:
             from .cache import save_to_cache
@@ -1805,6 +1814,12 @@ class SolanaLLMClient:
             }
             if usage_dict:
                 response_data["usage"] = usage_dict
+            if failure is not None:
+                response_data["error"] = {
+                    "message": str(failure),
+                    "code": failure.code,
+                    "type": failure.error_type,
+                }
             try:
                 save_to_cache(
                     "/v1/chat/completions",
@@ -1816,6 +1831,11 @@ class SolanaLLMClient:
             except Exception:
                 pass
             self._log_transaction("/v1/chat/completions", body, response_data, cost_usd)
+
+        if failure is not None:
+            failure.partial_content = "".join(content_parts)
+            failure.cost_usd = cost_usd
+            raise failure
 
     @staticmethod
     def _iter_sse_chunks(response: httpx.Response) -> Iterator[ChatCompletionChunk]:
@@ -1831,6 +1851,11 @@ class SolanaLLMClient:
                 chunk_dict = _json.loads(payload)
             except Exception:
                 continue
+            # The gateway's mid-stream failure frame: raise, never yield it as
+            # model output (see StreamError).
+            failure = stream_failure(chunk_dict)
+            if failure is not None:
+                raise failure
             try:
                 yield ChatCompletionChunk(**chunk_dict)
             except Exception:
@@ -5149,6 +5174,11 @@ class AsyncSolanaLLMClient:
                 chunk_dict = _json.loads(payload)
             except Exception:
                 continue
+            # The gateway's mid-stream failure frame: raise, never yield it as
+            # model output (see StreamError).
+            failure = stream_failure(chunk_dict)
+            if failure is not None:
+                raise failure
             try:
                 yield ChatCompletionChunk(**chunk_dict)
             except Exception:
@@ -5168,27 +5198,34 @@ class AsyncSolanaLLMClient:
         finish_reason: str | None = None
         usage_dict: dict[str, Any] | None = None
 
-        async for chunk in self._aiter_sse_chunks(response):
-            if chunk.choices:
-                choice = chunk.choices[0]
-                content = stream_choice_content(choice)
-                if content:
-                    content_parts.append(content)
-                fr = stream_choice_finish_reason(choice)
-                if fr:
-                    finish_reason = fr
-            if assembled_id is None:
-                _id, _model, _created = chunk_meta(chunk)
-                if _id:
-                    assembled_id = _id
-                    assembled_model = _model
-                    assembled_created = _created
-            _usage = chunk_usage_dict(chunk)
-            if _usage is not None:
-                usage_dict = _usage
-            # Race-free per-call x402 charge — see LLMClient._iter_and_archive.
-            chunk.cost_usd = cost_usd
-            yield chunk
+        failure: StreamError | None = None
+        try:
+            async for chunk in self._aiter_sse_chunks(response):
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    content = stream_choice_content(choice)
+                    if content:
+                        content_parts.append(content)
+                    fr = stream_choice_finish_reason(choice)
+                    if fr:
+                        finish_reason = fr
+                if assembled_id is None:
+                    _id, _model, _created = chunk_meta(chunk)
+                    if _id:
+                        assembled_id = _id
+                        assembled_model = _model
+                        assembled_created = _created
+                _usage = chunk_usage_dict(chunk)
+                if _usage is not None:
+                    usage_dict = _usage
+                # Race-free per-call x402 charge — see LLMClient._iter_and_archive.
+                chunk.cost_usd = cost_usd
+                yield chunk
+        except StreamError as exc:
+            # Archive what was paid for, then raise: the ledger row must not
+            # depend on the stream having succeeded.
+            failure = exc
+            finish_reason = "error"
 
         if cost_usd > 0:
             from .cache import save_to_cache
@@ -5212,6 +5249,12 @@ class AsyncSolanaLLMClient:
             }
             if usage_dict:
                 response_data["usage"] = usage_dict
+            if failure is not None:
+                response_data["error"] = {
+                    "message": str(failure),
+                    "code": failure.code,
+                    "type": failure.error_type,
+                }
             try:
                 save_to_cache(
                     "/v1/chat/completions",
@@ -5223,6 +5266,11 @@ class AsyncSolanaLLMClient:
             except Exception:
                 pass
             self._log_transaction("/v1/chat/completions", body, response_data, cost_usd)
+
+        if failure is not None:
+            failure.partial_content = "".join(content_parts)
+            failure.cost_usd = cost_usd
+            raise failure
 
     # ------------------------------------------------------------------
     # Payment + transport helpers
