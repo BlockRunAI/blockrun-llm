@@ -123,6 +123,7 @@ from .validation import (
     validate_api_url,
     validate_image_quality,
     validate_max_tokens,
+    validate_music_duration_seconds,
     validate_video_input_type,
     validate_video_request,
 )
@@ -3563,15 +3564,22 @@ class SolanaLLMClient:
         model: str | None = None,
         instrumental: bool = True,
         lyrics: str | None = None,
+        duration_seconds: int | None = None,
         timeout: float | None = None,
     ) -> MusicResponse:
         """Generate a music track from a text prompt (Solana payment).
 
-        Mirrors ``MusicClient.generate`` on Base. Takes 1-3 minutes; the
-        returned CDN URL is valid ~24h. Default model ``minimax/music-2.5+``.
+        Mirrors ``MusicClient.generate`` on Base. The returned CDN URL is
+        valid ~24h. ``model`` is ``minimax/music-2.5+`` (default, ~3 min song,
+        takes 1-3 minutes), ``google/lyria-3.5`` (songs up to a few minutes,
+        ~15-60s, returns timestamped lyrics) or ``google/lyria-3-clip``
+        (always 30 seconds, ~15s). ``duration_seconds`` (int, 5-240, sent
+        only when given) is a target length only Lyria 3.5 follows,
+        approximately; it does not change the price.
         """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
+        validate_music_duration_seconds(duration_seconds)
         body: dict[str, Any] = {
             "model": model or self.MUSIC_DEFAULT_MODEL,
             "prompt": prompt,
@@ -3579,6 +3587,8 @@ class SolanaLLMClient:
         }
         if lyrics and lyrics.strip():
             body["lyrics"] = lyrics.strip()
+        if duration_seconds is not None:
+            body["duration_seconds"] = duration_seconds
         data = self._request_audio_with_payment(
             "/v1/audio/generations", body, timeout, "Music generation"
         )
@@ -6029,11 +6039,18 @@ class AsyncSolanaLLMClient:
         model: str | None = None,
         instrumental: bool = True,
         lyrics: str | None = None,
+        duration_seconds: int | None = None,
         timeout: float | None = None,
     ) -> MusicResponse:
-        """Generate a music track (Solana payment)."""
+        """Generate a music track (Solana payment).
+
+        ``model``: ``minimax/music-2.5+`` (default), ``google/lyria-3.5`` or
+        ``google/lyria-3-clip``. ``duration_seconds`` as in
+        ``SolanaLLMClient.music``.
+        """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
+        validate_music_duration_seconds(duration_seconds)
         body: dict[str, Any] = {
             "model": model or SolanaLLMClient.MUSIC_DEFAULT_MODEL,
             "prompt": prompt,
@@ -6041,6 +6058,8 @@ class AsyncSolanaLLMClient:
         }
         if lyrics and lyrics.strip():
             body["lyrics"] = lyrics.strip()
+        if duration_seconds is not None:
+            body["duration_seconds"] = duration_seconds
         data = await self._request_audio_with_payment(
             "/v1/audio/generations", body, timeout, "Music generation"
         )

@@ -447,6 +447,36 @@ def validate_image_quality(quality: str | None) -> None:
         )
 
 
+# The gateway's duration_seconds range on /v1/audio/generations (blockrun
+# src/app/api/v1/audio/generations/route.ts: z.number().int().min(5).max(240)).
+MUSIC_DURATION_SECONDS_MIN = 5
+MUSIC_DURATION_SECONDS_MAX = 240
+
+
+def validate_music_duration_seconds(duration_seconds: int | None) -> None:
+    """
+    Validate the optional ``duration_seconds`` of a music request.
+
+    Only google/lyria-3.5 follows it (approximately); google/lyria-3-clip is
+    always 30 seconds and MiniMax always ~3 minutes. The gateway answers an
+    out-of-range value with a 400 before payment; checking here fails fast.
+
+    Raises:
+        ValueError: If it is not an int in 5-240 (a bool is not an int here).
+    """
+    if duration_seconds is None:
+        return
+    if isinstance(duration_seconds, bool) or not isinstance(duration_seconds, int):
+        raise ValueError(
+            f"duration_seconds must be an integer number of seconds; got {duration_seconds!r}."
+        )
+    if not MUSIC_DURATION_SECONDS_MIN <= duration_seconds <= MUSIC_DURATION_SECONDS_MAX:
+        raise ValueError(
+            f"duration_seconds must be between {MUSIC_DURATION_SECONDS_MIN} and "
+            f"{MUSIC_DURATION_SECONDS_MAX}; got {duration_seconds}."
+        )
+
+
 # Client-side typo guard, NOT a model limit.
 #
 # This was 100000, which sat below what models actually serve: zai/glm-5.2

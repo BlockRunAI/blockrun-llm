@@ -224,3 +224,60 @@ def test_music_fast_path_unchanged() -> None:
     result = _wallet_client(httpx.MockTransport(handler)).generate("quick jingle")
     assert result.data[0].url == "https://blockrun.ai/media/fast.mp3"
     assert result.txHash == "0xfast"
+
+
+def _fast_handler(seen: list[httpx.Request]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if "PAYMENT-SIGNATURE" not in request.headers:
+            return _payment_required_402()
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            json={"created": 1, "model": "google/lyria-3.5", "data": [{"url": "https://x/s.mp3"}]},
+        )
+
+    return handler
+
+
+def test_music_duration_seconds_is_sent_only_when_given() -> None:
+    import json
+
+    seen: list[httpx.Request] = []
+    _wallet_client(httpx.MockTransport(_fast_handler(seen))).generate(
+        "indie pop", model="google/lyria-3.5", duration_seconds=90
+    )
+    bodies = [json.loads(r.content) for r in seen]
+    assert bodies and all(b == bodies[0] for b in bodies)
+    assert bodies[0] == {
+        "model": "google/lyria-3.5",
+        "prompt": "indie pop",
+        "instrumental": True,
+        "duration_seconds": 90,
+    }
+
+    seen.clear()
+    _wallet_client(httpx.MockTransport(_fast_handler(seen))).generate(
+        "jingle", model="google/lyria-3-clip"
+    )
+    assert "duration_seconds" not in json.loads(seen[0].content)
+
+
+@pytest.mark.parametrize("bad", [4, 241, 0, -1, 30.5, "60", True])
+def test_music_duration_seconds_out_of_range_is_refused_before_any_request(bad: object) -> None:
+    seen: list[httpx.Request] = []
+    client = _wallet_client(httpx.MockTransport(_fast_handler(seen)))
+    with pytest.raises(ValueError, match="duration_seconds"):
+        client.generate("x", duration_seconds=bad)  # type: ignore[arg-type]
+    assert seen == []
+
+
+@pytest.mark.parametrize("edge", [5, 240])
+def test_music_duration_seconds_edges_are_accepted(edge: int) -> None:
+    import json
+
+    seen: list[httpx.Request] = []
+    _wallet_client(httpx.MockTransport(_fast_handler(seen))).generate(
+        "x", model="google/lyria-3.5", duration_seconds=edge
+    )
+    assert json.loads(seen[-1].content)["duration_seconds"] == edge
