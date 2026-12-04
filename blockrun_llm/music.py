@@ -28,7 +28,15 @@ Usage:
     # Google Lyria 3.5 (~15-60s to generate) or a 30-second Lyria 3 Clip
     result = client.generate("indie pop about rain", model="google/lyria-3.5")
 
-Pricing: flat per track, by model — see https://blockrun.ai/pricing
+    # ElevenLabs Music v2.5: exactly 45 seconds, priced per second, no lyrics
+    result = client.generate(
+        "bright acoustic jingle with whistling",
+        model="elevenlabs/music-v2.5",
+        duration_seconds=45,
+    )
+
+Pricing: flat per track for MiniMax and Lyria; per second of the requested
+duration_seconds for ElevenLabs Music — see https://blockrun.ai/pricing
 Note: Generated URLs expire in ~24h — download immediately if needed.
 """
 
@@ -159,7 +167,8 @@ class MusicClient:
         """
         Generate a music track from a text prompt.
 
-        Takes 1-3 minutes on MiniMax, ~15-60s on Lyria (~15s for the clip).
+        Takes 1-3 minutes on MiniMax, ~15-60s on Lyria (~15s for the clip),
+        ~3-7s on ElevenLabs.
         Returns a CDN URL valid for ~24h.
 
         Args:
@@ -173,15 +182,23 @@ class MusicClient:
                      length follows the prompt approximately; returns the
                      lyrics it sang, with timestamps
                    - "google/lyria-3-clip": always a 30-second clip
+                   - "elevenlabs/music-v2.5": exactly duration_seconds
+                     (default 30), priced PER SECOND of it ($0.0025/s;
+                     Base adds its $0.001 fee); takes NO lyrics (the
+                     gateway answers 400 before any payment), so describe
+                     the song in the prompt; not served on Arc
                    - "minimax/music-2.5": legacy id, remapped to 2.5+
                    A prompt the model's content policy refuses raises
                    APIError (400 content_policy_violation) and is not charged.
             instrumental: Generate without vocals (default: True)
-            lyrics: Custom lyrics — cannot be used with instrumental=True
+            lyrics: Custom lyrics — cannot be used with instrumental=True,
+                nor with "elevenlabs/music-v2.5"
             duration_seconds: Target length in seconds (int, 5-240), sent only
-                when given. Only "google/lyria-3.5" follows it, approximately;
-                the clip is always 30s and MiniMax always ~3 min. The price
-                per track does not change.
+                when given. "elevenlabs/music-v2.5" returns exactly this
+                length and is billed per second of it (the gateway's default
+                is 30 when omitted); "google/lyria-3.5" follows it,
+                approximately; the clip is always 30s and MiniMax always
+                ~3 min. Only ElevenLabs' price depends on it.
 
         Returns:
             MusicResponse with track URL, duration, and optional lyrics

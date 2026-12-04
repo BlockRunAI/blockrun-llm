@@ -47,7 +47,16 @@ MUSIC_TARGETS: list[str] = [
     "minimax/music-2.5",
     "google/lyria-3.5",
     "google/lyria-3-clip",
+    # Priced per second of duration_seconds; swept at SWEEP_MUSIC_SECONDS.
+    "elevenlabs/music-v2.5",
 ]
+
+# The length asked of per-second music models (the gateway's default too), so
+# the sweep's spend on them is fixed and its cost column is rate x this.
+SWEEP_MUSIC_SECONDS = 30
+# Filled from the catalog's pricing.per_second in preflight(); the id is seeded
+# so a catalog read failure still sends it a fixed length.
+PER_SECOND_MUSIC: set[str] = {"elevenlabs/music-v2.5"}
 
 IMAGE_PROMPT = "a single red apple on a plain white background, photographic"
 MUSIC_PROMPT = "30-second chill lo-fi beat with mellow piano"
@@ -158,7 +167,12 @@ def probe_music(
 ) -> ProbeResult:
     t0 = time.monotonic()
     try:
-        result = client.generate(MUSIC_PROMPT, model=model_id, instrumental=True)
+        result = client.generate(
+            MUSIC_PROMPT,
+            model=model_id,
+            instrumental=True,
+            duration_seconds=SWEEP_MUSIC_SECONDS if model_id in PER_SECOND_MUSIC else None,
+        )
         latency_ms = int((time.monotonic() - t0) * 1000)
         url = result.data[0].url if result.data else ""
         return ProbeResult(
@@ -250,6 +264,13 @@ def preflight() -> tuple:
                 price = block.get("per_image") or block.get("flat") or block.get("perImage")
                 image_pricing[mid] = float(price or 0)
             elif "music" in cats or "audio" in cats:
+                per_second = block.get("per_second")
+                if per_second is not None:
+                    # Per-second models (elevenlabs/music-v2.5) bill the
+                    # requested duration_seconds; the probe asks for this many.
+                    PER_SECOND_MUSIC.add(mid)
+                    music_pricing[mid] = float(per_second) * SWEEP_MUSIC_SECONDS
+                    continue
                 price = block.get("per_track") or block.get("flat") or block.get("perTrack")
                 music_pricing[mid] = float(price or 0)
     except Exception as e:

@@ -3572,10 +3572,13 @@ class SolanaLLMClient:
         Mirrors ``MusicClient.generate`` on Base. The returned CDN URL is
         valid ~24h. ``model`` is ``minimax/music-2.5+`` (default, ~3 min song,
         takes 1-3 minutes), ``google/lyria-3.5`` (songs up to a few minutes,
-        ~15-60s, returns timestamped lyrics) or ``google/lyria-3-clip``
-        (always 30 seconds, ~15s). ``duration_seconds`` (int, 5-240, sent
-        only when given) is a target length only Lyria 3.5 follows,
-        approximately; it does not change the price.
+        ~15-60s, returns timestamped lyrics), ``google/lyria-3-clip``
+        (always 30 seconds, ~15s) or ``elevenlabs/music-v2.5`` (exactly
+        ``duration_seconds``, ~3-7s, priced per second of it, no ``lyrics``
+        — the gateway answers 400 before any payment). ``duration_seconds``
+        (int, 5-240, sent only when given; ElevenLabs defaults to 30) is the
+        length ElevenLabs returns and bills, and a target Lyria 3.5 follows
+        approximately; the per-track models' price does not change.
         """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
@@ -6044,9 +6047,9 @@ class AsyncSolanaLLMClient:
     ) -> MusicResponse:
         """Generate a music track (Solana payment).
 
-        ``model``: ``minimax/music-2.5+`` (default), ``google/lyria-3.5`` or
-        ``google/lyria-3-clip``. ``duration_seconds`` as in
-        ``SolanaLLMClient.music``.
+        ``model``: ``minimax/music-2.5+`` (default), ``google/lyria-3.5``,
+        ``google/lyria-3-clip`` or ``elevenlabs/music-v2.5`` (per second, no
+        lyrics). ``duration_seconds`` as in ``SolanaLLMClient.music``.
         """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
