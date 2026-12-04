@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.25.0 — 2026-12-03
+
 ### Added
 - Music: `MusicClient.generate` and `SolanaLLMClient.music` (sync and async)
   take an optional `duration_seconds` (int, 5-240), sent as
