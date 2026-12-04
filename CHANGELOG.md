@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.26.0 — 2026-12-04
+
 ### Fixed
 - **A stream that fails mid-answer raises `StreamError` instead of returning
   the error as text.** After the 200 goes out, the gateway reports a failure
