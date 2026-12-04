@@ -25,7 +25,10 @@ Usage:
         lyrics="Hello world, this is my song...",
     )
 
-Pricing: $0.1575/track
+    # Google Lyria 3.5 (~15-60s to generate) or a 30-second Lyria 3 Clip
+    result = client.generate("indie pop about rain", model="google/lyria-3.5")
+
+Pricing: flat per track, by model — see https://blockrun.ai/pricing
 Note: Generated URLs expire in ~24h — download immediately if needed.
 """
 
@@ -54,6 +57,7 @@ from .validation import (
     resolve_spend_limit,
     sanitize_error_response,
     validate_api_url,
+    validate_music_duration_seconds,
     validate_private_key,
 )
 from .x402 import create_payment_payload, extract_payment_details, parse_payment_required
@@ -65,10 +69,12 @@ class MusicClient:
     """
     BlockRun Music Generation Client.
 
-    Generate full-length ~3 minute music tracks using MiniMax Music 2.5+
-    with automatic x402 micropayments on Base chain.
+    Generate music tracks with automatic x402 micropayments on Base chain:
+    MiniMax Music 2.5+ (the default, full-length ~3 minute songs), Google
+    Lyria 3.5 (songs up to a few minutes) or Google Lyria 3 Clip (30-second
+    clips).
 
-    Pricing: $0.1575/track
+    Pricing: flat per track, by model — see https://blockrun.ai/pricing
     """
 
     DEFAULT_API_URL = "https://blockrun.ai/api"
@@ -148,26 +154,41 @@ class MusicClient:
         model: str | None = None,
         instrumental: bool = True,
         lyrics: str | None = None,
+        duration_seconds: int | None = None,
     ) -> MusicResponse:
         """
         Generate a music track from a text prompt.
 
-        Takes 1-3 minutes. Returns a CDN URL valid for ~24h.
+        Takes 1-3 minutes on MiniMax, ~15-60s on Lyria (~15s for the clip).
+        Returns a CDN URL valid for ~24h.
 
         Args:
             prompt: Music style, mood, or description.
                     E.g. "upbeat synthwave with neon pads", "chill lo-fi beats",
                     "epic orchestral film score"
             model: Model ID (default: "minimax/music-2.5+")
-                   Options: "minimax/music-2.5+", "minimax/music-2.5"
+                   Options:
+                   - "minimax/music-2.5+": full-length ~3 minute song
+                   - "google/lyria-3.5": songs up to a few minutes; the
+                     length follows the prompt approximately; returns the
+                     lyrics it sang, with timestamps
+                   - "google/lyria-3-clip": always a 30-second clip
+                   - "minimax/music-2.5": legacy id, remapped to 2.5+
+                   A prompt the model's content policy refuses raises
+                   APIError (400 content_policy_violation) and is not charged.
             instrumental: Generate without vocals (default: True)
             lyrics: Custom lyrics — cannot be used with instrumental=True
+            duration_seconds: Target length in seconds (int, 5-240), sent only
+                when given. Only "google/lyria-3.5" follows it, approximately;
+                the clip is always 30s and MiniMax always ~3 min. The price
+                per track does not change.
 
         Returns:
             MusicResponse with track URL, duration, and optional lyrics
 
         Raises:
-            ValueError: If both instrumental=True and lyrics are provided
+            ValueError: If both instrumental=True and lyrics are provided, or
+                duration_seconds is not an int in 5-240
             PaymentError: If wallet has insufficient balance
             APIError: If the API returns an error
 
@@ -183,6 +204,7 @@ class MusicClient:
         """
         if instrumental and lyrics and lyrics.strip():
             raise ValueError("Cannot specify lyrics when instrumental is True")
+        validate_music_duration_seconds(duration_seconds)
 
         body: dict[str, Any] = {
             "model": model or self.DEFAULT_MODEL,
@@ -191,6 +213,8 @@ class MusicClient:
         }
         if lyrics and lyrics.strip():
             body["lyrics"] = lyrics.strip()
+        if duration_seconds is not None:
+            body["duration_seconds"] = duration_seconds
 
         return self._request_with_payment("/v1/audio/generations", body)
 
