@@ -457,7 +457,8 @@ def validate_music_duration_seconds(duration_seconds: int | None) -> None:
     """
     Validate the optional ``duration_seconds`` of a music request.
 
-    Only google/lyria-3.5 follows it (approximately); google/lyria-3-clip is
+    elevenlabs/music-v2.5 returns exactly this length and bills per second of
+    it; google/lyria-3.5 follows it (approximately); google/lyria-3-clip is
     always 30 seconds and MiniMax always ~3 minutes. The gateway answers an
     out-of-range value with a 400 before payment; checking here fails fast.
 

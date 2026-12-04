@@ -4,6 +4,15 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+### Docs
+- Music: `MusicClient.generate` and `SolanaLLMClient.music` (sync and async)
+  document `elevenlabs/music-v2.5`, live on Base, Solana and the account
+  rail (not Arc). It returns exactly `duration_seconds` (default 30) and is
+  priced per second of it ($0.0025/s; Base adds its $0.001 fee); it takes no
+  `lyrics` (the gateway answers 400 before any payment). The model id already
+  passed through. `examples/sweep_all_media_models.py` sweeps it at 30
+  seconds and prices it from the catalog's `per_second`.
+
 ## 1.25.0 — 2026-12-03
 
 ### Added
