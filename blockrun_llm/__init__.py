@@ -164,6 +164,7 @@ from .types import (
     # Speech (TTS / sound effects) types
     SpeechResponse,
     SpendLimitError,
+    StreamError,
     SymbolListResponse,
     VideoClip,
     VideoModel,
@@ -200,7 +201,7 @@ from .wallet import (
     create_wallet as generate_wallet,  # User-friendly alias
 )
 
-__version__ = "1.25.0"
+__version__ = "1.26.0"
 __all__ = [
     "DECISIONS_DEFAULT_MODEL",
     "DEFAULT_API_KEY_URL",
@@ -278,6 +279,7 @@ __all__ = [
     "SpeechClient",
     "SpeechResponse",
     "SpendLimitError",
+    "StreamError",
     "SurfClient",
     "SymbolListResponse",
     # Per-transaction log (opt-in, project-local ./log/)

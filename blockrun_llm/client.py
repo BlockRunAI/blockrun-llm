@@ -94,11 +94,13 @@ from .types import (
     SmartChatCompletionResponse,
     SmartChatResponse,
     SpendLimitError,
+    StreamError,
     chunk_meta,
     chunk_usage_dict,
     retry_after_of,
     stream_choice_content,
     stream_choice_finish_reason,
+    stream_failure,
 )
 from .validation import (
     build_payment_rejected_error,
@@ -1754,40 +1756,48 @@ class LLMClient:
         finish_reason: str | None = None
         usage_dict: dict[str, Any] | None = None
 
-        for chunk in self._iter_sse_chunks(response):
-            if chunk.choices:
-                choice = chunk.choices[0]
-                content = stream_choice_content(choice)
-                if content:
-                    content_parts.append(content)
-                fr = stream_choice_finish_reason(choice)
-                if fr:
-                    finish_reason = fr
-            if assembled_id is None:
-                _id, _model, _created = chunk_meta(chunk)
-                if _id:
-                    assembled_id = _id
-                    assembled_model = _model
-                    assembled_created = _created
-            _usage = chunk_usage_dict(chunk)
-            if _usage is not None:
-                usage_dict = _usage
-            # Attach the real per-call x402 charge to every chunk. This is the
-            # streaming analogue of ChatResponse.cost_usd: it rides on the
-            # per-call chunk object (race-free), unlike self._last_call_cost
-            # which goes stale under shared-client concurrency. Consumers
-            # (e.g. the blockrun-litellm adapter) read it off the chunk to
-            # report the real wallet deduction instead of a list-price estimate.
-            chunk.cost_usd = cost_usd
-            if payment_scheme is not None:
-                # upto: cost_usd is the signed ceiling unless the gateway
-                # reported the settled amount — say which.
-                setattr(chunk, "payment_scheme", payment_scheme)  # noqa: B010 (extra field)
-                setattr(chunk, "cost_is_ceiling", cost_basis == "upto_ceiling")  # noqa: B010
-            yield chunk
+        failure: StreamError | None = None
+        try:
+            for chunk in self._iter_sse_chunks(response):
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    content = stream_choice_content(choice)
+                    if content:
+                        content_parts.append(content)
+                    fr = stream_choice_finish_reason(choice)
+                    if fr:
+                        finish_reason = fr
+                if assembled_id is None:
+                    _id, _model, _created = chunk_meta(chunk)
+                    if _id:
+                        assembled_id = _id
+                        assembled_model = _model
+                        assembled_created = _created
+                _usage = chunk_usage_dict(chunk)
+                if _usage is not None:
+                    usage_dict = _usage
+                # Attach the real per-call x402 charge to every chunk. This is the
+                # streaming analogue of ChatResponse.cost_usd: it rides on the
+                # per-call chunk object (race-free), unlike self._last_call_cost
+                # which goes stale under shared-client concurrency. Consumers
+                # (e.g. the blockrun-litellm adapter) read it off the chunk to
+                # report the real wallet deduction instead of a list-price estimate.
+                chunk.cost_usd = cost_usd
+                if payment_scheme is not None:
+                    # upto: cost_usd is the signed ceiling unless the gateway
+                    # reported the settled amount — say which.
+                    setattr(chunk, "payment_scheme", payment_scheme)  # noqa: B010 (extra field)
+                    setattr(chunk, "cost_is_ceiling", cost_basis == "upto_ceiling")  # noqa: B010
+                yield chunk
+        except StreamError as exc:
+            # Archive what was paid for, then raise: the ledger row must not
+            # depend on the stream having succeeded.
+            failure = exc
+            finish_reason = "error"
 
-        # Stream complete (saw [DONE]). Free models have cost_usd == 0; only
-        # archive paid calls to mirror the non-stream save_to_cache path.
+        # Stream ended: [DONE], or a failure frame caught above. Free models
+        # have cost_usd == 0; only archive paid calls to mirror the non-stream
+        # save_to_cache path.
         if cost_usd > 0:
             from .cache import save_to_cache
 
@@ -1810,6 +1820,12 @@ class LLMClient:
             }
             if usage_dict:
                 response_data["usage"] = usage_dict
+            if failure is not None:
+                response_data["error"] = {
+                    "message": str(failure),
+                    "code": failure.code,
+                    "type": failure.error_type,
+                }
             try:
                 save_to_cache(
                     "/v1/chat/completions",
@@ -1825,6 +1841,11 @@ class LLMClient:
             self._log_transaction(
                 "/v1/chat/completions", body, response_data, cost_usd, cost_basis=cost_basis
             )
+
+        if failure is not None:
+            failure.partial_content = "".join(content_parts)
+            failure.cost_usd = cost_usd
+            raise failure
 
     @staticmethod
     def _iter_sse_chunks(response: httpx.Response) -> Iterator[ChatCompletionChunk]:
@@ -1845,6 +1866,11 @@ class LLMClient:
                 chunk_dict = _json.loads(payload)
             except Exception:
                 continue
+            # The gateway's mid-stream failure frame: raise, never yield it as
+            # model output (see StreamError).
+            failure = stream_failure(chunk_dict)
+            if failure is not None:
+                raise failure
             try:
                 yield ChatCompletionChunk(**chunk_dict)
             except Exception:
@@ -3837,32 +3863,39 @@ class AsyncLLMClient:
         finish_reason: str | None = None
         usage_dict: dict[str, Any] | None = None
 
-        async for chunk in self._aiter_sse_chunks(response):
-            if chunk.choices:
-                choice = chunk.choices[0]
-                content = stream_choice_content(choice)
-                if content:
-                    content_parts.append(content)
-                fr = stream_choice_finish_reason(choice)
-                if fr:
-                    finish_reason = fr
-            if assembled_id is None:
-                _id, _model, _created = chunk_meta(chunk)
-                if _id:
-                    assembled_id = _id
-                    assembled_model = _model
-                    assembled_created = _created
-            _usage = chunk_usage_dict(chunk)
-            if _usage is not None:
-                usage_dict = _usage
-            # Race-free per-call x402 charge — see LLMClient._iter_and_archive.
-            chunk.cost_usd = cost_usd
-            if payment_scheme is not None:
-                # upto: cost_usd is the signed ceiling unless the gateway
-                # reported the settled amount — say which.
-                setattr(chunk, "payment_scheme", payment_scheme)  # noqa: B010 (extra field)
-                setattr(chunk, "cost_is_ceiling", cost_basis == "upto_ceiling")  # noqa: B010
-            yield chunk
+        failure: StreamError | None = None
+        try:
+            async for chunk in self._aiter_sse_chunks(response):
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    content = stream_choice_content(choice)
+                    if content:
+                        content_parts.append(content)
+                    fr = stream_choice_finish_reason(choice)
+                    if fr:
+                        finish_reason = fr
+                if assembled_id is None:
+                    _id, _model, _created = chunk_meta(chunk)
+                    if _id:
+                        assembled_id = _id
+                        assembled_model = _model
+                        assembled_created = _created
+                _usage = chunk_usage_dict(chunk)
+                if _usage is not None:
+                    usage_dict = _usage
+                # Race-free per-call x402 charge — see LLMClient._iter_and_archive.
+                chunk.cost_usd = cost_usd
+                if payment_scheme is not None:
+                    # upto: cost_usd is the signed ceiling unless the gateway
+                    # reported the settled amount — say which.
+                    setattr(chunk, "payment_scheme", payment_scheme)  # noqa: B010 (extra field)
+                    setattr(chunk, "cost_is_ceiling", cost_basis == "upto_ceiling")  # noqa: B010
+                yield chunk
+        except StreamError as exc:
+            # Archive what was paid for, then raise: the ledger row must not
+            # depend on the stream having succeeded.
+            failure = exc
+            finish_reason = "error"
 
         if cost_usd > 0:
             from .cache import save_to_cache
@@ -3886,6 +3919,12 @@ class AsyncLLMClient:
             }
             if usage_dict:
                 response_data["usage"] = usage_dict
+            if failure is not None:
+                response_data["error"] = {
+                    "message": str(failure),
+                    "code": failure.code,
+                    "type": failure.error_type,
+                }
             try:
                 save_to_cache(
                     "/v1/chat/completions",
@@ -3901,6 +3940,11 @@ class AsyncLLMClient:
                 "/v1/chat/completions", body, response_data, cost_usd, cost_basis=cost_basis
             )
 
+        if failure is not None:
+            failure.partial_content = "".join(content_parts)
+            failure.cost_usd = cost_usd
+            raise failure
+
     @staticmethod
     async def _aiter_sse_chunks(response: httpx.Response) -> AsyncIterator[ChatCompletionChunk]:
         """Async variant of :meth:`LLMClient._iter_sse_chunks`."""
@@ -3914,6 +3958,11 @@ class AsyncLLMClient:
                 chunk_dict = _json.loads(payload)
             except Exception:
                 continue
+            # The gateway's mid-stream failure frame: raise, never yield it as
+            # model output (see StreamError).
+            failure = stream_failure(chunk_dict)
+            if failure is not None:
+                raise failure
             try:
                 yield ChatCompletionChunk(**chunk_dict)
             except Exception:

@@ -13,6 +13,25 @@ All notable changes to blockrun-llm will be documented in this file.
   passed through. `examples/sweep_all_media_models.py` sweeps it at 30
   seconds and prices it from the catalog's `per_second`.
 
+## 1.26.0 — 2026-12-04
+
+### Fixed
+- **A stream that fails mid-answer raises `StreamError` instead of returning
+  the error as text.** After the 200 goes out, the gateway reports a failure
+  as one last SSE frame (`model: "error"`, and on Solana an OpenAI `error`
+  object) followed by `[DONE]`. Every `chat_completion_stream`
+  (`LLMClient`, `AsyncLLMClient`, `SolanaLLMClient`, `AsyncSolanaLLMClient`)
+  yielded that frame as an ordinary chunk, so callers received
+  `"...\n\n[Error: The upstream provider failed ...]"` as if the model had
+  written it. Chunks before the failure are still yielded; then `StreamError`
+  (an `APIError`, `status_code` 200) is raised with the gateway's `code`
+  (`deadline`, `stall`, `rate_limited`, `upstream_error`, `upstream_rejected`,
+  `settlement_failed`), `error_type`, `partial_content` and `cost_usd`. It
+  never triggers `fallback_models`, so a failed paid stream is not paid for a
+  second time on the next model. A paid stream is still written to
+  `cost_log.jsonl`, now with `finish_reason: "error"` and the error, instead of
+  the error text saved as the answer.
+
 ## 1.25.0 — 2026-12-03
 
 ### Added
