@@ -328,15 +328,22 @@ class TestWarnIfClamped:
     def test_pattern_itself_is_not_backtracking(self):
         """Inner defense, pinned separately so removing the scan limit cannot
         silently reintroduce the ReDoS. The old `(\\d[\\d,]*)` pattern took
-        ~1.95s on this input; the bounded one takes ~0.0002s.
+        ~1.9s on this input; the bounded one takes ~0.00015s (both measured
+        2026-12-05). Best of three runs against 0.5s: the old pattern still
+        fails by ~4x on every run, while a CI runner that stalls one run for
+        50ms (the previous single-sample limit) no longer fails the build.
         """
         import time
 
         from blockrun_llm.client import _QUOTED_MAX_TOKENS_RE
 
-        start = time.perf_counter()
-        _QUOTED_MAX_TOKENS_RE.search("9" * 16_000)
-        assert time.perf_counter() - start < 0.05
+        text = "9" * 16_000
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            _QUOTED_MAX_TOKENS_RE.search(text)
+            best = min(best, time.perf_counter() - start)
+        assert best < 0.5
 
     def test_pattern_still_matches_the_real_shapes(self):
         from blockrun_llm.client import _QUOTED_MAX_TOKENS_RE
