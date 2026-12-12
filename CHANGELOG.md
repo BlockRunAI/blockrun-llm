@@ -2,7 +2,7 @@
 
 All notable changes to blockrun-llm will be documented in this file.
 
-## Unreleased
+## 1.26.3 — 2026-12-12
 
 ### Changed
 - **Router Core re-synced to upstream `ccd2d00`.** `SmartChat` routing now
