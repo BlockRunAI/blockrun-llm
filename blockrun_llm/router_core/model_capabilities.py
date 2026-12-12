@@ -482,6 +482,20 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": True,
         },
+        # supportsTools: not probed — fails closed; override: Released 2026-12-11. Not yet run through
+        # the gateway probe (probe-model-profiles.mjs needs a funded wallet). Tool calling was
+        # verified on OpenAI's API with BlockRun's key the same day (blockrun#1274): function tools on
+        # /v1/responses returned a well-formed call and a two-round function-call history answered
+        # 200; on /v1/chat/completions tools are refused at any reasoning effort, and the gateway
+        # already sends every gpt-6 tool call to /v1/responses. Same contract as gpt-6.2-astra, which
+        # the gateway probe verified on 2026-11-27. Replace with a gateway probe row on the next
+        # funded probe run.
+        "openai/gpt-6.3-astra": {
+            "context_window": 1_050_000,
+            "max_output_tokens": 128_000,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
         # supportsTools: gateway unavailable at probe time — fails closed
         "poolside/laguna-s-2.1": {
             "context_window": 1_048_576,

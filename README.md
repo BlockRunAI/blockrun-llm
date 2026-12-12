@@ -538,10 +538,11 @@ The GPT-6 generation: Astra is the flagship for long-horizon agentic work and
 computer use, Sol the cost-efficient tier for complex coding (`gpt-6.2-sol` is the
 newest Sol, `gpt-6.1-sol` the one before it), Terra (`gpt-6.1-terra`) the cheaper
 tier for coding, computer use and agents at scale, Luna the fast low-cost tier.
-`gpt-6.2-astra` is the newest Astra.
+`gpt-6.3-astra` is the newest Astra, `gpt-6.2-astra` the one before it.
 
 | Model | Context |
 |---|---|
+| `openai/gpt-6.3-astra` | 1.05M |
 | `openai/gpt-6.2-astra` | 1.05M |
 | `openai/gpt-6-astra` | 1.05M |
 | `openai/gpt-6.2-sol` | 1.05M |
