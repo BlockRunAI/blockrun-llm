@@ -4,6 +4,8 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+## 1.26.2 — 2026-12-11
+
 ### Fixed
 - **Router Core re-synced to upstream `cc1b561`.** `SmartChat` routing no
   longer offers `xiaomi/mimo-v2.5` as a tool-turn fallback. No provider serves
