@@ -80,6 +80,7 @@ PORTFOLIO_PRICING = {
     "google/gemini-4-neon": _price(3, 15),
     "openai/gpt-5.6-luna-pro": _price(0.2, 1.2),
     "openai/gpt-6.2-astra": _price(8, 40),
+    "openai/gpt-6.3-astra": _price(8, 40),
     "openai/gpt-6.2-sol": _price(2, 10),
 }
 
@@ -252,7 +253,7 @@ class TestPortfolioStrategy:
             has_tools=True,
             requires_tools=True,
             tool_count=1,
-            unavailable_models=["openai/gpt-6.2-astra"],
+            unavailable_models=["openai/gpt-6.3-astra"],
         )
 
         assert decision["task_type"] == "tool_agent"
@@ -274,6 +275,8 @@ class TestPortfolioStrategy:
             "deepseek/deepseek-v4.1-flash",
         ):
             assert model in decision["candidates"]
+        assert "openai/gpt-6.3-astra" not in decision["candidates"]
+        # Superseded by GPT-6.3 Astra on 2026-12-11: priced, but no longer listed.
         assert "openai/gpt-6.2-astra" not in decision["candidates"]
         # Superseded by the GPT-6.2 pair on 2026-11-27: priced, but no longer listed.
         assert "openai/gpt-6-sol" not in decision["candidates"]
@@ -1668,6 +1671,7 @@ class TestGeneratedModelCapabilitySnapshot:
             "openai/gpt-6-sol",
             "openai/gpt-6.1-terra",
             "openai/gpt-6.2-astra",
+            "openai/gpt-6.3-astra",
             "openai/gpt-6.2-sol",
             "poolside/laguna-xs-2.1",
             "qwen/qwen3.8-flash",

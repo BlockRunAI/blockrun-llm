@@ -1231,6 +1231,11 @@ def evidence_candidates(task: TaskType) -> list[str]:
 #: this list is walked cheapest-first, which would put a capacity-limited free
 #: tier first in line to rescue a paid tool turn.
 #:
+#: 2026-12-11: GPT-6.3 Astra takes GPT-6.2 Astra's place (same $8/$40, same
+#: measured request contract, tool calls verified on /v1/responses), the
+#: generation-refresh rule; 6.2 Astra stays served, it is just no longer the
+#: Astra rung here.
+#:
 #: 2026-12-11: xiaomi/mimo-v2.5 leaves the list. No provider serves MiMo V2.5
 #: any more and the gateways redirect it to deepseek/deepseek-v4.1-flash, which
 #: is already listed here, so the rescue it offered is unchanged.
@@ -1247,8 +1252,8 @@ VERIFIED_TOOL_FALLBACKS: tuple[str, ...] = (
     "openai/gpt-5.1",
     "openai/gpt-5.6-luna-pro",
     "openai/gpt-6-luna",
-    "openai/gpt-6.2-astra",
     "openai/gpt-6.2-sol",
+    "openai/gpt-6.3-astra",
     "xai/grok-4.6",
     "xai/grok-4.7",
 )

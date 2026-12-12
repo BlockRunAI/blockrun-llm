@@ -4,6 +4,16 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+### Changed
+- **Router Core re-synced to upstream `ccd2d00`.** `SmartChat` routing now
+  offers `openai/gpt-6.3-astra` as the Astra rung of the tool-turn fallbacks,
+  in place of `openai/gpt-6.2-astra`: same $8/$40, same request contract, and
+  tool calls verified on `/v1/responses`. GPT-6.2 Astra stays served; it is
+  just no longer listed there. GPT-6.3 Astra joins the capability table
+  (1,050,000 context, 128,000 output, tools, vision) and the README model
+  list. Every routed primary is unchanged, and all 88 cross-language snapshot
+  decisions match the TypeScript engine.
+
 ## 1.26.2 — 2026-12-11
 
 ### Fixed

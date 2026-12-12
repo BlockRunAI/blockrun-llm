@@ -1,6 +1,6 @@
 """
 Regression tests for the Router Core re-sync to upstream ``273c2af``, kept in
-step with upstream ``cc1b561``.
+step with upstream ``ccd2d00``.
 
 1:1 ports of upstream ``hardening.test.ts`` (the 2026-11 router-core audit:
 inputs that produced a wrong classification, a NaN ranking, an unbounded scan
