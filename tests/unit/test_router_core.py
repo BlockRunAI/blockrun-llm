@@ -74,7 +74,7 @@ PORTFOLIO_PRICING = {
     "openai/gpt-6-sol": _price(1.75, 14),
     "xai/grok-4.6": _price(2, 10),
     "xai/grok-4.7": _price(2.5, 12),
-    "xiaomi/mimo-v2.5": _price(0.5, 2),
+    "deepseek/deepseek-v4.1-flash": _price(0.093, 0.186),
     "google/gemini-4-argon": _price(2, 10),
     "google/gemini-4-hydrogen": _price(1.5, 7.5),
     "google/gemini-4-neon": _price(3, 15),
@@ -271,7 +271,7 @@ class TestPortfolioStrategy:
             "openai/gpt-6.2-sol",
             "xai/grok-4.6",
             "xai/grok-4.7",
-            "xiaomi/mimo-v2.5",
+            "deepseek/deepseek-v4.1-flash",
         ):
             assert model in decision["candidates"]
         assert "openai/gpt-6.2-astra" not in decision["candidates"]
@@ -284,8 +284,9 @@ class TestPortfolioStrategy:
 
         assert decision["task_type"] == "chat"
         # Both sit only in VERIFIED_TOOL_FALLBACKS (gpt-6-luna and sonnet-5.5,
-        # which this test used to name, joined configured chains on 2026-11-27).
-        assert "xiaomi/mimo-v2.5" not in decision["candidates"]
+        # which this test used to name, joined configured chains on 2026-11-27;
+        # deepseek-v4.1-flash took retired mimo-v2.5's place here on 2026-12-11).
+        assert "deepseek/deepseek-v4.1-flash" not in decision["candidates"]
         assert "google/gemini-4-neon" not in decision["candidates"]
 
     @pytest.mark.parametrize(
@@ -1674,7 +1675,6 @@ class TestGeneratedModelCapabilitySnapshot:
             "tencent/hy4-preview",
             "xai/grok-4.6",
             "xai/grok-4.7",
-            "xiaomi/mimo-v2.5",
         ],
     )
     def test_accepts_a_live_probed_tool_call(self, model):

@@ -4,6 +4,17 @@ All notable changes to blockrun-llm will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+- **Router Core re-synced to upstream `cc1b561`.** `SmartChat` routing no
+  longer offers `xiaomi/mimo-v2.5` as a tool-turn fallback. No provider serves
+  MiMo V2.5 or V2.5 Pro since 2026-12-11, and the gateways answer both with
+  `deepseek/deepseek-v4.1-flash`, which was already in the list. Claude
+  Haiku 5.5 replaces Haiku 4.5 in three fallback rungs ($0.10/$0.50 against
+  $1/$5). Claude Sonnet 5.5 carries its own measured values in the tool-agent,
+  parallel-call, GPQA and MGSM bands from the 2026-11-27 calibration. Every
+  routed primary is unchanged, and all 88 cross-language snapshot decisions
+  match the TypeScript engine.
+
 ## 1.26.1 — 2026-12-04
 
 ### Docs

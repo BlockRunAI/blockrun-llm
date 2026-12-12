@@ -8,7 +8,7 @@ Keeping a small built-in snapshot makes the core safe and useful when a
 product catalog is temporarily unavailable, without importing product code.
 
 GENERATED upstream by ``scripts/sync-model-capabilities.mjs`` from the public
-catalog (GET https://blockrun.ai/api/v1/models) on 2026-11-28; ``supports_tools``
+catalog (GET https://blockrun.ai/api/v1/models) on 2026-12-12; ``supports_tools``
 comes from a live function-calling probe. Re-sync from ``model-capabilities.ts``
 rather than editing by hand — a hand edit is lost on the next sync.
 """
@@ -47,6 +47,12 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
         "anthropic/claude-haiku-4.5": {
             "context_window": 200_000,
             "max_output_tokens": 64_000,
+            "supports_tools": True,
+            "supports_vision": True,
+        },
+        "anthropic/claude-haiku-5.5": {
+            "context_window": 1_000_000,
+            "max_output_tokens": 128_000,
             "supports_tools": True,
             "supports_vision": True,
         },
@@ -156,23 +162,11 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": False,
         },
-        "google/gemini-2.5-flash": {
-            "context_window": 1_048_576,
-            "max_output_tokens": 65_536,
-            "supports_tools": True,
-            "supports_vision": True,
-        },
         "google/gemini-2.5-flash-lite": {
             "context_window": 1_048_576,
             "max_output_tokens": 65_536,
             "supports_tools": True,
             "supports_vision": False,
-        },
-        "google/gemini-2.5-pro": {
-            "context_window": 1_048_576,
-            "max_output_tokens": 65_536,
-            "supports_tools": True,
-            "supports_vision": True,
         },
         "google/gemini-3-flash-preview": {
             "context_window": 1_048_576,
@@ -196,7 +190,7 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "context_window": 1_048_576,
             "max_output_tokens": 65_536,
             "supports_tools": True,
-            "supports_vision": False,
+            "supports_vision": True,
         },
         "google/gemini-3.6-flash": {
             "context_window": 1_048_576,
@@ -259,15 +253,15 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_vision": True,
         },
         # supportsTools: not probed — fails closed
-        "nvidia/minimax-m3.1-flash": {
+        "moonshot/kimi-k3.1-pro-fast": {
             "context_window": 1_048_576,
-            "max_output_tokens": 16_384,
+            "max_output_tokens": 65_536,
             "supports_tools": False,
-            "supports_vision": False,
+            "supports_vision": True,
         },
         # supportsTools: not probed — fails closed
-        "nvidia/muse-glimmer-30b": {
-            "context_window": 131_072,
+        "nvidia/minimax-m3.1-flash": {
+            "context_window": 1_048_576,
             "max_output_tokens": 16_384,
             "supports_tools": False,
             "supports_vision": False,
@@ -338,12 +332,6 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
         "openai/gpt-4o-mini": {
             "context_window": 128_000,
             "max_output_tokens": 16_384,
-            "supports_tools": True,
-            "supports_vision": False,
-        },
-        "openai/gpt-5-mini": {
-            "context_window": 200_000,
-            "max_output_tokens": 128_000,
             "supports_tools": True,
             "supports_vision": False,
         },
@@ -494,12 +482,6 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": True,
         },
-        "openai/o3": {
-            "context_window": 200_000,
-            "max_output_tokens": 100_000,
-            "supports_tools": True,
-            "supports_vision": False,
-        },
         # supportsTools: gateway unavailable at probe time — fails closed
         "poolside/laguna-s-2.1": {
             "context_window": 1_048_576,
@@ -543,11 +525,25 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
             "supports_tools": True,
             "supports_vision": False,
         },
+        # supportsTools: not probed — fails closed
+        "stepfun/step-5-preview": {
+            "context_window": 1_048_576,
+            "max_output_tokens": 32_768,
+            "supports_tools": False,
+            "supports_vision": True,
+        },
         "tencent/hy4-preview": {
             "context_window": 1_048_576,
             "max_output_tokens": 64_000,
             "supports_tools": True,
             "supports_vision": False,
+        },
+        # supportsTools: not probed — fails closed
+        "thinkingmachines/inkling-2-small": {
+            "context_window": 1_048_576,
+            "max_output_tokens": 32_768,
+            "supports_tools": False,
+            "supports_vision": True,
         },
         "xai/grok-4.3": {
             "context_window": 1_000_000,
@@ -576,18 +572,6 @@ DEFAULT_MODEL_CAPABILITIES: Mapping[str, ModelCapabilities] = MappingProxyType(
         "xai/grok-build-0.1": {
             "context_window": 256_000,
             "max_output_tokens": 16_384,
-            "supports_tools": True,
-            "supports_vision": False,
-        },
-        "xiaomi/mimo-v2.5": {
-            "context_window": 1_048_576,
-            "max_output_tokens": 131_072,
-            "supports_tools": True,
-            "supports_vision": True,
-        },
-        "xiaomi/mimo-v2.5-pro": {
-            "context_window": 1_048_576,
-            "max_output_tokens": 131_072,
             "supports_tools": True,
             "supports_vision": False,
         },

@@ -2,7 +2,7 @@
 Default Routing Config
 
 Python port of ``@blockrun/router-core`` ``config.ts`` (upstream commit
-``92f77ec``, 2026-11-27, so it is the same table the TypeScript SDK bundles).
+``cc1b561``, 2026-12-11, so it is the same table the TypeScript SDK bundles).
 V3.5: every tier rung is a public catalog id.
 
 All routing parameters as a module constant. Hosts override by passing their
@@ -1127,6 +1127,11 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
     #    gateways keep serving it from Azure at its own $0.05/$0.40 until
     #    2027-02-09. It is hidden and in no chain, and none is added.
     #
+    # Retirements 2026-12-11 (no provider serves Xiaomi MiMo V2.5 or V2.5 Pro;
+    # the gateways redirect both to deepseek/deepseek-v4.1-flash — blockrun
+    # CAT-025b): neither sat in a configured chain. mimo-v2.5 is dropped from
+    # VERIFIED_TOOL_FALLBACKS (portfolio.py), where the successor already sits.
+    #
     # Generation refresh 2026-11-27 (owner-approved). Nothing below is retired
     # at the gateway — every id it replaces still answers on both chains. The
     # rule: a fallback rung, or a primary with no calibration behind it, moves
@@ -1136,6 +1141,19 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
     # calibration run says otherwise, and so do the measured values in
     # portfolio.ts (BFCL parallel, GPQA, MGSM, BrowseComp, tau2, Terminal-Bench)
     # and the evidence pools that reach them.
+    #
+    # Calibration 2026-11-27 (paired runs, results in portfolio.py): both of
+    # those primaries STAY.
+    #  - Sonnet 5 vs Sonnet 5.5: 5.5 is not worse on any band that could be run
+    #    (GPQA better beyond noise, MGSM, BFCL and a reduced tau2 slice tied or
+    #    ahead), but Sonnet 5's Terminal-Bench and BrowseComp bands, which make
+    #    it the agentic COMPLEX/REASONING and premium REASONING default, need a
+    #    Docker host and the RouterBench Franklin host and were not rerun.
+    #    Sonnet 5.5 stays the in-family hot swap behind it and gets its own
+    #    measured values in the bands that were run.
+    #  - GPT-4o Mini vs GPT-6 Luna: Luna is worse beyond noise on BFCL parallel
+    #    calls (18/30 vs 26/30) while ahead on the tau2 slice (6/8 vs 4/8):
+    #    mixed evidence, so the agentic SIMPLE primary stays.
     #  - claude-opus-5 / -4.8 / -4.7 ($5/$25) -> claude-opus-5.5 ($4/$20), with
     #    opus-5 kept directly behind it as the in-family hot swap; 4.8 and 4.7
     #    leave the chains.
@@ -1281,7 +1299,7 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
             # dropped there.
             "primary": "google/gemini-3.6-flash",  # $0.75/$3.75, 1M ctx, vision + tools — 3.5's affinity, carried
             "fallback": [
-                "anthropic/claude-haiku-4.5",  # $1/$5
+                "anthropic/claude-haiku-5.5",  # $0.10/$0.50, 1M ctx — haiku-4.5's successor (2026-12-06)
                 "zai/glm-5.3",  # $1.40/$4.40, 1M ctx
                 "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — written where 2.5 Flash sat (retired 2026-12-01); the duplicate after it is dropped
                 "deepseek/deepseek-chat",  # $0.14/$0.28
@@ -1343,11 +1361,13 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
     # Agentic tier configs - models that excel at multi-step autonomous tasks
     "agentic_tiers": {
         "SIMPLE": {
+            # 2026-11-27: kept over GPT-6 Luna ($0.10/$0.50) — BFCL 49/60 vs 41/60 on
+            # the pinned slice, parallel rows 26/30 vs 18/30 (portfolio.py).
             "primary": "openai/gpt-4o-mini",  # $0.15/$0.60 - best tool compliance at lowest cost
             "fallback": [
                 "openai/gpt-5.6-luna",  # $0.20/$1.20 — lightweight agentic tier of GPT-5.6
                 "zai/glm-5.3-flash",  # $0.15/$0.50 — tool calls verified live 2026-08-27
-                "anthropic/claude-haiku-4.5",  # $1/$5
+                "anthropic/claude-haiku-5.5",  # $0.10/$0.50, 1M ctx — haiku-4.5's successor (2026-12-06)
                 "google/gemini-3.5-flash-lite",  # $0.30/$2.50 — 2.5 Flash's successor (retired 2026-12-01)
             ],
         },
@@ -1362,7 +1382,7 @@ DEFAULT_ROUTING_CONFIG: RoutingConfig = {
                 "zai/glm-5.3-flash",  # $0.15/$0.50 — tools verified
                 "openai/gpt-5.6-terra",  # $2/$12
                 "openai/gpt-4o-mini",  # $0.15/$0.60 — reliable tool calling
-                "anthropic/claude-haiku-4.5",  # $1/$5
+                "anthropic/claude-haiku-5.5",  # $0.10/$0.50, 1M ctx — haiku-4.5's successor (2026-12-06)
                 "deepseek/deepseek-chat",  # $0.14/$0.28
                 "moonshot/kimi-k3.1-pro",  # $2/$10 — tool_agent band 0.85
             ],
