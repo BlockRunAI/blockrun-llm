@@ -716,6 +716,16 @@ def classify_task(prompt: str, system_prompt: str | None, options: RouterOptions
 # reasoning_math; claude-opus-4.8 in the BFCL parallel band and the trajectory
 # bands; claude-sonnet-5 throughout), and the evidence pools keep reaching
 # those models.
+#
+# 2026-11-27 calibration (paired, same rows, pinned slices and graders):
+# claude-sonnet-5.5 now carries its OWN measured values in reasoning_mcq
+# (GPQA, above Sonnet 5), reasoning_math (MGSM, tie), tool_agent_parallel (BFCL,
+# tie) and tool_agent (reduced tau2 slice, not worse); each band says how. Its
+# reasoning, code_edit, vision and extraction entries are still Sonnet 4.6's
+# carried priors. gpt-6-luna was paired against gpt-4o-mini on the same BFCL
+# rows and tau2 slice and gets no band value: on BFCL 4o-mini 49/60 vs Luna
+# 41/60 (parallel rows 26/30 vs 18/30, discordant 9 vs 1, p = 0.021), so Luna
+# is not admitted to gpt-4o-mini's tau2 retail policy-exception bands.
 
 _AFFINITY_BASE = 0.68
 
@@ -894,9 +904,16 @@ def affinity(
                 match(["gemini-3.6-flash"], 0.8),
                 match(["deepseek-v4-pro"], 0.76),
             )
+        # Claude Sonnet 5.5, paired against Sonnet 5 (2026-11-27) on a reduced
+        # tau2 slice (12 pinned base tasks, 6 airline + 6 retail, one trial each,
+        # official harness, frozen gpt-4.1 user simulator, temperature 0; nine
+        # completed for both): Sonnet 5 7/9, Sonnet 5.5 9/9, discordant 0 vs 2
+        # (p = 0.5). Not worse, so its own value is 1. This is the generic tau2
+        # band only: the risk-split airline/retail bands and the Terminal-Bench
+        # and BrowseComp bands keep Sonnet 5 alone until 5.5 is measured there.
         return max(
             base,
-            match(["claude-sonnet-5"], 1),
+            match(["claude-sonnet-5", "claude-sonnet-5.5"], 1),
             match(["gemini-3.6-flash"], 0.88),
             match(["gpt-5.3-codex"], 0.87),
             match(["gpt-5.6-luna"], 0.84),
@@ -986,10 +1003,14 @@ def affinity(
         # multi-call payloads on 2/3 multilingual BFCL parallel cases. Gemini
         # 3.5 Flash, Sonnet 5, DeepSeek V4 Pro, and Grok 4.5 were 0/3. This
         # narrow prior only applies after the conservative prompt feature above.
+        #
+        # Claude Sonnet 5.5, paired against Sonnet 5 (2026-11-27) on all 60 BFCL
+        # rows of the pinned slice: 46/60 vs 48/60, discordant 3 vs 5 (p =
+        # 0.73); 24/30 each on the parallel rows. A tie: Sonnet 5's 0.84.
         return max(
             base,
             match(["claude-opus-4.8"], 1),
-            match(["claude-sonnet-5"], 0.84),
+            match(["claude-sonnet-5", "claude-sonnet-5.5"], 0.84),
             match(["grok-4.5"], 0.82),
             match(["gemini-3.6-flash"], 0.8),
             match(["deepseek-v4-pro"], 0.78),
@@ -1019,11 +1040,18 @@ def affinity(
         # Preview scored 5/6, Gemini 3.5 Flash 4/6, and Gemini 3.1 Pro 3/6 while
         # costing ~170x more than Flash. Version recency alone is not a quality
         # signal, and unused host tools must not change this model choice.
+        #
+        # Claude Sonnet 5.5, paired against Sonnet 5 (2026-11-27) on all 60 rows
+        # of the pinned GPQA Diamond slice, 512 output tokens: 19/60 vs 28/60,
+        # discordant 3 vs 12 (exact McNemar p = 0.035); rerunning the truncated
+        # rows at 2,048 tokens gave 33/60 vs 47/60 (p = 0.003), so the gap is not
+        # only verbosity. Sonnet 5.5 moves to 0.9, level with Grok 4.5 and below
+        # the two Gemini models, which no paired run compared it with.
         return max(
             base,
             match(["gemini-3-flash-preview"], 1),
             match(["gemini-3.6-flash"], 0.91),
-            match(["grok-4.5"], 0.9),
+            match(["grok-4.5", "claude-sonnet-5.5"], 0.9),
             match(["claude-sonnet-5"], 0.88),
             match(["deepseek-v4-pro"], 0.84),
         )
@@ -1046,11 +1074,15 @@ def affinity(
         # from K3's carried 0.9 to 0.88: below the models the 4/5 calibration
         # put at 0.9, by less than the raw 41/44 ratio because the difference is
         # within noise.
+        #
+        # Claude Sonnet 5.5, paired against Sonnet 5 on the same 50 rows
+        # (2026-11-27): 45/50 vs 46/50, discordant 0 vs 1 (5.5 truncated at 512);
+        # 47/50 vs 46/50 at 2,048 tokens. A tie: the same 0.9.
         return max(
             base,
             match(["gemini-3.6-flash"], 1),
             match(["grok-4.5"], 0.93),
-            match(["claude-sonnet-5", "deepseek-v4-pro"], 0.9),
+            match(["claude-sonnet-5", "claude-sonnet-5.5", "deepseek-v4-pro"], 0.9),
             match(["kimi-k3.1-pro"], 0.88),
         )
 
@@ -1157,6 +1189,7 @@ def evidence_candidates(task: TaskType) -> list[str]:
             "google/gemini-3-flash-preview",
             "google/gemini-3.6-flash",
             "xai/grok-4.5",
+            "anthropic/claude-sonnet-5.5",
             "anthropic/claude-sonnet-5",
             "deepseek/deepseek-v4-pro",
         ]
@@ -1169,6 +1202,7 @@ def evidence_candidates(task: TaskType) -> list[str]:
             "google/gemini-3.6-flash",
             "xai/grok-4.5",
             "anthropic/claude-sonnet-5",
+            "anthropic/claude-sonnet-5.5",
             "deepseek/deepseek-v4-pro",
             "moonshot/kimi-k3.1-pro",
         ]
@@ -1196,6 +1230,10 @@ def evidence_candidates(task: TaskType) -> list[str]:
 #: (nemotron-3.5-bolt, laguna-xs-2.1) are not admitted either: outside Premium
 #: this list is walked cheapest-first, which would put a capacity-limited free
 #: tier first in line to rescue a paid tool turn.
+#:
+#: 2026-12-11: xiaomi/mimo-v2.5 leaves the list. No provider serves MiMo V2.5
+#: any more and the gateways redirect it to deepseek/deepseek-v4.1-flash, which
+#: is already listed here, so the rescue it offered is unchanged.
 VERIFIED_TOOL_FALLBACKS: tuple[str, ...] = (
     "anthropic/claude-fable-5.1",
     "anthropic/claude-opus-5.5",
@@ -1213,7 +1251,6 @@ VERIFIED_TOOL_FALLBACKS: tuple[str, ...] = (
     "openai/gpt-6.2-sol",
     "xai/grok-4.6",
     "xai/grok-4.7",
-    "xiaomi/mimo-v2.5",
 )
 
 

@@ -2,7 +2,7 @@
 Provider retirements the gateways answer with a REDIRECT, and the 2026-11-27
 generation refresh.
 
-1:1 port of upstream ``src/retired-models.test.ts`` at ``92f77ec``.
+1:1 port of upstream ``src/retired-models.test.ts`` at ``cc1b561``.
 
 A redirect is silent by design: the gateway rewrites the model id before it
 prices or routes, so a retired id left in a chain never errors — the router
@@ -39,6 +39,9 @@ REDIRECTED = {
     # gateways keep serving it from Azure until 2027-02-09: not a redirect.)
     "openai/o3": "openai/gpt-5.4-mini",
     "openai/gpt-5-mini": "openai/gpt-5.6-luna",
+    # 2026-12-11: no provider serves MiMo V2.5 or V2.5 Pro (blockrun CAT-025b).
+    "xiaomi/mimo-v2.5": "deepseek/deepseek-v4.1-flash",
+    "xiaomi/mimo-v2.5-pro": "deepseek/deepseek-v4.1-flash",
 }
 
 TIER_SETS = ("tiers", "eco_tiers", "premium_tiers", "agentic_tiers")
@@ -55,7 +58,13 @@ def _chains() -> list[tuple[str, list[str]]]:
     return out
 
 
-PRICING = {model: {"input_price": 1, "output_price": 3} for model in DEFAULT_MODEL_CAPABILITIES}
+# Retired ids are priced too: a host whose catalog is stale (or that keeps a
+# static fallback list) still hands the router a price for them, and the
+# router must keep them out on its own rather than rely on the host's map.
+PRICING = {
+    model: {"input_price": 1, "output_price": 3}
+    for model in [*DEFAULT_MODEL_CAPABILITIES, *REDIRECTED]
+}
 
 PROMPTS = [
     "What is the capital of France?",
@@ -177,6 +186,9 @@ SUPERSEDED = {
     "openai/gpt-5.5": "openai/gpt-6.2-sol",
     "openai/gpt-5.4": "openai/gpt-6.2-sol",
     "openai/gpt-5.4-nano": "openai/gpt-6-luna",
+    # 2026-12-06: same rule, one family. Haiku 5.5 is $0.10/$0.50 against 4.5's
+    # $1/$5 (its >100K step, $0.50/$2.50, is still half 4.5's flat rate).
+    "anthropic/claude-haiku-4.5": "anthropic/claude-haiku-5.5",
 }
 
 
