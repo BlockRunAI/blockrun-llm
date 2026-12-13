@@ -2,7 +2,7 @@
 Default Routing Config
 
 Python port of ``@blockrun/router-core`` ``config.ts`` (upstream commit
-``ccd2d00``, 2026-12-11, so it is the same table the TypeScript SDK bundles).
+``75b5563``, 2026-12-11, so it is the same table the TypeScript SDK bundles).
 V3.5: every tier rung is a public catalog id.
 
 All routing parameters as a module constant. Hosts override by passing their

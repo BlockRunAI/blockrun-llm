@@ -2,6 +2,20 @@
 
 All notable changes to blockrun-llm will be documented in this file.
 
+## Unreleased
+
+### Changed
+- **Router Core re-synced to upstream `75b5563`.** GPT-6.3 Astra's tool
+  support now rests on a gateway probe row instead of a hand-written override:
+  the funded probe on 2026-12-13 returned three completions with no errors and
+  a well-formed tool call. Its capability entry is unchanged (1,050,000
+  context, 128,000 output, tools, vision); only the override note is gone. It
+  also gets its first live performance profile (12.6 s median latency,
+  63.87 output tokens/s, 0 errors over 3 samples), a weak speed and
+  reliability prior for the router, not a provider SLA. Every routed primary
+  is unchanged, and all 88 cross-language snapshot decisions match the
+  TypeScript engine.
+
 ## 1.26.3 — 2026-12-12
 
 ### Changed
