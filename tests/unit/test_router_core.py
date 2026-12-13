@@ -20,6 +20,7 @@ import pytest
 from blockrun_llm.router_core import (
     DEFAULT_MODEL_CAPABILITIES,
     DEFAULT_ROUTING_CONFIG,
+    LIVE_MODEL_PROFILES,
     RulesStrategy,
     apply_unavailable_models,
     calculate_model_cost,
@@ -1692,6 +1693,28 @@ class TestGeneratedModelCapabilitySnapshot:
     # times: no tool evidence, so it fails closed until a probe succeeds.
     def test_keeps_laguna_s_2_1_out_of_tool_required_routes_while_the_gateway_500s_it(self):
         assert DEFAULT_MODEL_CAPABILITIES["poolside/laguna-s-2.1"]["supports_tools"] is False
+
+    # Upstream 75b5563 (router-core #27): GPT-6.3 Astra's tool support rested on
+    # a hand-written override from its 2026-12-11 listing until the funded
+    # gateway probe on 2026-12-13 returned three completions, no errors and a
+    # well-formed tool call. The override is gone; the entry is unchanged.
+    def test_pins_gpt_6_3_astra_capabilities_now_backed_by_a_gateway_probe_row(self):
+        assert DEFAULT_MODEL_CAPABILITIES["openai/gpt-6.3-astra"] == {
+            "context_window": 1_050_000,
+            "max_output_tokens": 128_000,
+            "supports_tools": True,
+            "supports_vision": True,
+        }
+
+    def test_ships_gpt_6_3_astra_s_first_live_performance_profile(self):
+        assert LIVE_MODEL_PROFILES["openai/gpt-6.3-astra"] == {
+            "measured_at": "2026-12-13T05:56:33Z",
+            "latency_ms": 12610.5,
+            "p95_latency_ms": 14212.7,
+            "output_tokens_per_second": 63.87,
+            "error_rate": 0,
+            "samples": 3,
+        }
 
 
 # ─── rules.test.ts ───

@@ -9,7 +9,7 @@ The rest of the module header is kept from the current Python file.
 Usage, from the repository root, against a router-core checkout at a commit:
 
     python scripts/port_router_core_capabilities.py \\
-        --router-core ../router-core --ref ccd2d00
+        --router-core ../router-core --ref 75b5563
 
 or against a copy of the TypeScript file:
 
