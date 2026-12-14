@@ -201,7 +201,7 @@ from .wallet import (
     create_wallet as generate_wallet,  # User-friendly alias
 )
 
-__version__ = "1.26.3"
+__version__ = "1.26.4"
 __all__ = [
     "DECISIONS_DEFAULT_MODEL",
     "DEFAULT_API_KEY_URL",

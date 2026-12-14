@@ -2,7 +2,7 @@
 
 All notable changes to blockrun-llm will be documented in this file.
 
-## Unreleased
+## 1.26.4 — 2026-12-13
 
 ### Changed
 - **Router Core re-synced to upstream `75b5563`.** GPT-6.3 Astra's tool
